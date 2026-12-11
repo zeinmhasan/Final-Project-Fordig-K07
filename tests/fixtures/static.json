@@ -1,0 +1,52 @@
+{
+  "sample": {
+    "file_name": "sample.apk",
+    "sha256": "5d41402abc4b2a76b9719d911017c5925d41402abc4b2a76b9719d911017c592",
+    "size_bytes": 2483912
+  },
+  "package": "com.example.fakebank",
+  "version_name": "1.0.3",
+  "version_code": 13,
+  "min_sdk": 21,
+  "target_sdk": 29,
+  "main_activity": "com.example.fakebank.MainActivity",
+  "permissions": [
+    {"name": "android.permission.INTERNET", "dangerous": false},
+    {"name": "android.permission.READ_SMS", "dangerous": true},
+    {"name": "android.permission.RECEIVE_SMS", "dangerous": true},
+    {"name": "android.permission.READ_CONTACTS", "dangerous": true},
+    {"name": "android.permission.READ_PHONE_STATE", "dangerous": true},
+    {"name": "android.permission.BIND_ACCESSIBILITY_SERVICE", "dangerous": true}
+  ],
+  "components": {
+    "activities": ["com.example.fakebank.MainActivity", "com.example.fakebank.OverlayActivity"],
+    "services": ["com.example.fakebank.SyncService", "com.example.fakebank.AccService"],
+    "receivers": ["com.example.fakebank.SmsReceiver", "com.example.fakebank.BootReceiver"],
+    "providers": []
+  },
+  "network": {
+    "urls": [
+      {"value": "http://evil-c2.example/gate.php", "evidence": "classes.dex"},
+      {"value": "https://api.telegram.org/bot123456:AAFakeTokenForFixture/sendMessage", "evidence": "classes2.dex"}
+    ],
+    "domains": [
+      {"value": "evil-c2.example", "evidence": "classes.dex"},
+      {"value": "api.telegram.org", "evidence": "classes2.dex"}
+    ],
+    "ips": [
+      {"value": "203.0.113.10", "evidence": "res/values/strings.xml"}
+    ]
+  },
+  "secrets": [
+    {"type": "telegram_bot_token", "value": "123456:AAFakeTokenForFixture", "evidence": "classes2.dex"}
+  ],
+  "certificate": {
+    "subject": "CN=Android Debug, O=Android, C=US",
+    "issuer": "CN=Android Debug, O=Android, C=US",
+    "sha256": "aa11bb22cc33dd44ee55ff6600112233445566778899aabbccddeeff00112233",
+    "valid_from": "2024-01-01T00:00:00Z",
+    "valid_to": "2054-01-01T00:00:00Z"
+  },
+  "native_libs": [],
+  "generated_at_utc": "2026-12-11T08:31:00Z"
+}

@@ -1,0 +1,15 @@
+# ---- Inti (semua anggota) ----
+pyzipper>=0.3.6        # buka zip AES berpassword (MalwareBazaar)
+pytest>=8.0
+
+# ---- Peran A: Static & Detection ----
+androguard>=4.1        # parsing APK/DEX (apktool butuh Java terpisah, lihat README)
+yara-python>=4.5
+
+# ---- Peran B: Dynamic Sandbox (di mesin yang menjalankan adb) ----
+frida-tools>=13.0      # versi frida-server di emulator HARUS sama dengan versi frida di sini
+# mitmproxy & INetSim dipasang di VM gateway, bukan di sini (lihat lab/SETUP_LAB.md)
+
+# ---- Peran C: Report ----
+Jinja2>=3.1
+# weasyprint untuk PDF opsional (di Windows butuh GTK), alternatif: print HTML dari browser
