@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Laporan Triage APK · {{ sample.package }}</title>
+<style>
+  :root {
+    --ink: #1b1f24; --muted: #5b636e; --line: #d9dde3; --bg-soft: #f5f6f8;
+    --high: #b42318; --high-bg: #fdecea; --med: #9a6700; --med-bg: #fff6dc;
+    --low: #3f6212; --low-bg: #eef6e3; --ok: #1a7f37; --ok-bg: #e8f5ec; --na: #5b636e; --na-bg: #eef0f3;
+    --mono: ui-monospace, "Cascadia Mono", Consolas, "SFMono-Regular", monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; color: var(--ink); font: 14px/1.55 "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; background: #fff; }
+  main { max-width: 1040px; margin: 0 auto; padding: 40px 40px 80px; }
+  header.doc { border-bottom: 2px solid var(--ink); padding-bottom: 16px; margin-bottom: 28px; }
+  header.doc .kicker { font-size: 12px; color: var(--muted); letter-spacing: .02em; }
+  header.doc h1 { font-size: 26px; margin: 4px 0 6px; }
+  header.doc .meta { display: flex; flex-wrap: wrap; gap: 4px 24px; font-size: 13px; color: var(--muted); }
+  header.doc code { color: var(--ink); }
+  h2 { font-size: 18px; margin: 36px 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  h2 .num { color: var(--muted); font-weight: 500; margin-right: 6px; }
+  h3 { font-size: 15px; margin: 20px 0 8px; }
+  p { margin: 6px 0; }
+  code, .mono { font-family: var(--mono); font-size: 12.5px; word-break: break-all; }
+  a { color: #0b5cad; text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0 4px; font-size: 13px; }
+  th, td { text-align: left; vertical-align: top; padding: 7px 10px; border-bottom: 1px solid var(--line); }
+  th { background: var(--bg-soft); font-weight: 600; font-size: 12px; color: var(--muted); }
+  tr:target td { background: #fff8c5; }
+  td.nowrap, th.nowrap { white-space: nowrap; }
+  .kv th { width: 170px; background: none; color: var(--muted); font-weight: 500; }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+  .sev-high { color: var(--high); background: var(--high-bg); }
+  .sev-medium { color: var(--med); background: var(--med-bg); }
+  .sev-low { color: var(--low); background: var(--low-bg); }
+  .st-ok, .st-pass { color: var(--ok); background: var(--ok-bg); }
+  .st-fail, .st-error { color: var(--high); background: var(--high-bg); }
+  .st-fixture, .st-not_implemented { color: var(--med); background: var(--med-bg); }
+  .st-skipped, .st-na { color: var(--na); background: var(--na-bg); }
+  .src { font-size: 11px; color: var(--muted); font-family: var(--mono); }
+  .ev a { font-family: var(--mono); font-size: 12px; margin-right: 8px; white-space: nowrap; }
+  .notice { border: 1px solid var(--med); background: var(--med-bg); padding: 12px 16px; border-radius: 6px; margin-bottom: 24px; }
+  .notice.bad { border-color: var(--high); background: var(--high-bg); }
+  .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 16px 0 8px; }
+  .tile { border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; }
+  .tile .label { font-size: 12px; color: var(--muted); }
+  .tile .value { font-size: 20px; font-weight: 600; margin-top: 2px; }
+  .tile.good .value { color: var(--ok); } .tile.bad .value { color: var(--high); } .tile.warn .value { color: var(--med); }
+  ul.summary { padding-left: 20px; margin: 8px 0; }
+  ul.summary li { margin: 4px 0; }
+  pre { background: var(--bg-soft); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px;
+        font: 12px/1.5 var(--mono); white-space: pre-wrap; word-break: break-all; margin: 8px 0; }
+  .empty { color: var(--muted); font-style: italic; }
+  .muted { color: var(--muted); }
+  footer { margin-top: 48px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+  @media print {
+    main { padding: 0; max-width: none; }
+    body { font-size: 12px; }
+    h2 { break-after: avoid; }
+    tr, .tile, pre { break-inside: avoid; }
+    a { color: inherit; }
+    .appendix { break-before: page; }
+  }
+  @page { size: A4; margin: 16mm 14mm; }
+</style>
+</head>
+<body>
+<main>
+
+<header class="doc">
+  <div class="kicker">APK Triage Sandbox · Laporan Analisis Perilaku</div>
+  <h1>{{ sample.package }}</h1>
+  <div class="meta">
+    <span>SHA-256 <code>{{ sample.sha256 }}</code></span>
+    <span>Dibuat {{ generated_utc }} (UTC)</span>
+  </div>
+</header>
+
+{% if fixture_steps %}
+<div class="notice bad">
+  <strong>Bukan hasil analisis asli.</strong> Langkah berikut diisi data contoh (fixture) karena modulnya belum
+  diimplementasikan: <code>{{ fixture_steps | join(", ") }}</code>. Jangan gunakan laporan ini sebagai temuan.
+</div>
+{% endif %}
+
+<!-- ================================================================ 1 -->
+<h2><span class="num">1</span>Ringkasan</h2>
+<ul class="summary">
+  {% for line in summary_lines %}<li>{{ line }}</li>{% endfor %}
+</ul>
+<div class="tiles">
+  <div class="tile {{ 'bad' if sev_count.high else '' }}">
+    <div class="label">Temuan risiko tinggi</div><div class="value">{{ sev_count.high }}</div>
+  </div>
+  <div class="tile {{ 'warn' if sev_count.medium else '' }}">
+    <div class="label">Temuan risiko sedang</div><div class="value">{{ sev_count.medium }}</div>
+  </div>
+  <div class="tile {{ {'pass': 'good', 'fail': 'bad'}.get(isolation.status, '') }}">
+    <div class="label">Isolasi jaringan</div><div class="value">{{ isolation.label }}</div>
+  </div>
+  {% set unchanged = integrity.input_unchanged %}
+  <div class="tile {{ 'good' if unchanged else ('bad' if unchanged is sameas false else '') }}">
+    <div class="label">Integritas bukti</div>
+    <div class="value">{{ 'Utuh' if unchanged else ('BERUBAH' if unchanged is sameas false else 'Belum dicek') }}</div>
+  </div>
+</div>
+
+<!-- ================================================================ 2 -->
+<h2><span class="num">2</span>Identitas Sampel</h2>
+<table class="kv">
+  <tr><th>Nama file</th><td>{{ sample.file_name }}</td></tr>
+  <tr><th>Package</th><td><code>{{ sample.package }}</code></td></tr>
+  {% if sample.version %}<tr><th>Versi</th><td>{{ sample.version }}</td></tr>{% endif %}
+  {% if sample.sdk %}<tr><th>SDK (min – target)</th><td>{{ sample.sdk }}</td></tr>{% endif %}
+  <tr><th>SHA-256</th><td><code>{{ sample.sha256 }}</code></td></tr>
+  <tr><th>MD5</th><td><code>{{ sample.md5 }}</code></td></tr>
+  {% if static and static.certificate %}
+  <tr><th>Sertifikat</th><td>{{ static.certificate.subject }}<br>
+    <span class="src">SHA-256 {{ static.certificate.sha256 }}</span></td></tr>
+  {% endif %}
+</table>
+
+<!-- ================================================================ 3 -->
+<h2><span class="num">3</span>Permission</h2>
+{% if static %}
+  {% if dangerous_permissions %}
+  <table>
+    <tr><th>Permission berbahaya</th><th class="nowrap">Bukti</th></tr>
+    {% for p in dangerous_permissions %}
+    <tr><td><code>{{ p.name }}</code></td><td class="ev"><a href="#static">static.json</a></td></tr>
+    {% endfor %}
+  </table>
+  {% else %}<p class="empty">Tidak ada permission berbahaya.</p>{% endif %}
+  {% if other_permissions %}
+  <p class="muted">Permission lain: {% for p in other_permissions %}<code>{{ p.name.split('.')[-1] }}</code>{{ ", " if not loop.last }}{% endfor %}</p>
+  {% endif %}
+{% else %}<p class="empty">static.json tidak tersedia.</p>{% endif %}
+
+<!-- ================================================================ 4 -->
+<h2><span class="num">4</span>Perilaku &amp; Indikator</h2>
+<h3>Perilaku yang teramati</h3>
+{% if behaviours %}
+<table>
+  <tr><th>Perilaku</th><th>Risiko</th><th>Bukti</th></tr>
+  {% for b in behaviours %}
+  <tr>
+    <td>{{ b.name }}</td>
+    <td><span class="badge sev-{{ b.severity }}">{{ b.severity }}</span></td>
+    <td class="ev">{% for ev in b.evidence %}{% set h = ev | evhref %}{% if h %}<a href="{{ h }}">{{ ev }}</a>{% else %}<span class="src">{{ ev }}</span>{% endif %} {% endfor %}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}<p class="empty">Tidak ada data perilaku (iocs.json tidak tersedia atau kosong).</p>{% endif %}
+
+<h3>Indicators of Compromise (IOC)</h3>
+{% if iocs %}
+<table>
+  <tr><th>Tipe</th><th>Nilai</th><th>Risiko</th><th>Sumber</th><th>Alasan &amp; bukti</th></tr>
+  {% for i in iocs %}
+  <tr>
+    <td class="nowrap">{{ i.type }}</td>
+    <td><code>{{ i.value }}</code></td>
+    <td><span class="badge sev-{{ i.severity }}">{{ i.severity }}</span></td>
+    <td class="nowrap">{{ i.source | join(" + ") }}</td>
+    <td>{{ i.reason }}<div class="ev">{% for ev in i.evidence %}{% set h = ev | evhref %}{% if h %}<a href="{{ h }}">{{ ev }}</a>{% else %}<span class="src">{{ ev }}</span>{% endif %} {% endfor %}</div></td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}<p class="empty">Tidak ada IOC.</p>{% endif %}
+
+<!-- ================================================================ 5 -->
+<h2><span class="num">5</span>Timeline (UTC)</h2>
+{% if timeline %}
+<table>
+  <tr><th class="nowrap">Waktu (UTC)</th><th>Sumber</th><th>Jenis</th><th>Kejadian</th></tr>
+  {% for ev in timeline %}
+  <tr>
+    <td class="nowrap mono">{{ ev.ts }}</td>
+    <td class="src">{{ ev.source }}</td>
+    <td class="nowrap">{{ ev.kind }}</td>
+    <td><a href="{{ ev.href }}" class="mono" style="color:inherit">{{ ev.text }}</a></td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}<p class="empty">Tidak ada kejadian.</p>{% endif %}
+
+<!-- ================================================================ 6 -->
+<h2><span class="num">6</span>Isolasi Jaringan</h2>
+<p><span class="badge st-{{ isolation.status }}">{{ isolation.label }}</span> {{ isolation.reason }}
+  {% if isolation.checked %}<span class="muted">({{ isolation.checked }} koneksi diperiksa)</span>{% endif %}</p>
+{% if isolation.problems %}
+<table>
+  <tr><th>Masalah</th><th>Bukti</th></tr>
+  {% for p in isolation.problems %}
+  <tr><td>{{ p.text }}</td><td class="ev"><a href="{{ p.ref | evhref }}">{{ p.ref }}</a></td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+<p class="muted">Dinilai otomatis: setiap jawaban DNS dan alamat server HTTP harus berupa IP internal (jaringan sandbox).</p>
+
+<!-- ================================================================ 7 -->
+<h2><span class="num">7</span>Integritas &amp; Chain of Custody</h2>
+<table class="kv">
+  <tr><th>Hash bukti awal = akhir</th><td>
+    {% if integrity.input_unchanged %}<span class="badge st-ok">Ya</span> bukti tidak berubah selama analisis
+    {% elif integrity.input_unchanged is sameas false %}<span class="badge st-fail">TIDAK</span> bukti berubah!
+    {% else %}<span class="badge st-na">belum dicek</span>{% endif %}</td></tr>
+  <tr><th>Rantai custody log</th><td>
+    <span class="badge {{ 'st-ok' if chain.ok else 'st-fail' }}">{{ 'Utuh' if chain.ok else 'Putus' }}</span>
+    {{ chain.message }} ({{ chain.entries }} entri, saat laporan dibuat)</td></tr>
+  {% if chain.head_sha256 %}
+  <tr><th>Head hash custody</th><td><code>{{ chain.head_sha256 }}</code><br>
+    <span class="muted">Catat nilai ini. Perubahan pada entri terakhir hanya terdeteksi dengan membandingkannya.</span></td></tr>
+  {% endif %}
+</table>
+<p class="muted">Log lengkap ada di <a href="#custody">Lampiran D</a>. Hash semua file output dicatat di custody log setelah laporan ini dibuat.</p>
+
+<!-- ================================================================ 8 -->
+<h2 id="yara"><span class="num">8</span>YARA Rule</h2>
+{% if rules %}<pre>{{ rules }}</pre>{% else %}<p class="empty">rules.yar tidak tersedia.</p>{% endif %}
+
+<!-- ================================================================ 9 -->
+<h2><span class="num">9</span>Status Eksekusi Modul</h2>
+{% if steps %}
+<table>
+  <tr><th>Langkah</th><th>Status</th><th>Keterangan</th></tr>
+  {% for name, st in steps.items() %}
+  <tr><td class="mono">{{ name }}</td><td><span class="badge st-{{ st.status }}">{{ st.status }}</span></td>
+      <td class="muted">{{ st.message or "" }}</td></tr>
+  {% endfor %}
+</table>
+{% else %}<p class="empty">triage_summary.json tidak tersedia.</p>{% endif %}
+
+<!-- ================================================================ Lampiran -->
+<div class="appendix">
+<h2><span class="num">A</span>Lampiran: Hook Frida (hooks.log)</h2>
+{% if hooks %}
+<table>
+  <tr><th>Baris</th><th class="nowrap">Waktu (UTC)</th><th>Kategori</th><th>API &amp; argumen</th></tr>
+  {% for n, h in hooks %}
+  <tr id="hooks-{{ n }}">
+    <td class="src">{{ n }}</td><td class="nowrap mono">{{ h.ts_utc }}</td><td>{{ h.category }}</td>
+    <td><code>{{ h.api }}</code>{% if h.args %}<div class="src">{{ h.args | tojson }}</div>{% endif %}
+        {% if h._invalid %}<div class="src">baris tidak valid: {{ h._invalid }}</div>{% endif %}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}<p class="empty">Tidak ada.</p>{% endif %}
+
+<h2><span class="num">B</span>Lampiran: Query DNS (dns.log)</h2>
+{% if dns %}
+<table>
+  <tr><th>Baris</th><th class="nowrap">Waktu (UTC)</th><th>Query</th><th>Dijawab</th></tr>
+  {% for n, d in dns %}
+  <tr id="dns-{{ n }}"><td class="src">{{ n }}</td><td class="nowrap mono">{{ d.ts_utc }}</td>
+      <td><code>{{ d.query }}</code></td><td><code>{{ d.answered_ip }}</code></td></tr>
+  {% endfor %}
+</table>
+{% else %}<p class="empty">Tidak ada.</p>{% endif %}
+
+<h2><span class="num">C</span>Lampiran: Request HTTP (flows.har)</h2>
+{% if har %}
+<table>
+  <tr><th>#</th><th class="nowrap">Waktu (UTC)</th><th>Request</th><th>Server</th><th>Status</th></tr>
+  {% for e in har %}
+  <tr id="har-{{ e.i }}">
+    <td class="src">{{ e.i }}</td><td class="nowrap mono">{{ e.ts }}</td>
+    <td><code>{{ e.method }} {{ e.url }}</code>
+      {% if e.body %}<pre>{{ e.body }}{% if e.truncated %}
+… (dipotong){% endif %}</pre>{% endif %}</td>
+    <td class="nowrap"><code>{{ e.ip }}</code>{% if e.internal is sameas false %} <span class="badge st-fail">publik</span>{% endif %}</td>
+    <td>{{ e.status }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}<p class="empty">Tidak ada.</p>{% endif %}
+
+<h2 id="custody"><span class="num">D</span>Lampiran: Chain of Custody (custody.jsonl)</h2>
+{% if custody %}
+<table>
+  <tr><th>#</th><th class="nowrap">Waktu (UTC)</th><th>Aktor</th><th>Aksi</th><th>Target &amp; hash</th><th>Catatan</th></tr>
+  {% for c in custody %}
+  <tr><td class="src">{{ loop.index }}</td><td class="nowrap mono">{{ c.ts_utc }}</td><td>{{ c.actor }}</td>
+      <td class="nowrap">{{ c.action }}</td>
+      <td>{% if c.target %}<code>{{ c.target }}</code>{% endif %}{% if c.sha256 %}<div class="src">sha256 {{ c.sha256 }}</div>{% endif %}</td>
+      <td>{{ c.note }}</td></tr>
+  {% endfor %}
+</table>
+{% else %}<p class="empty">Tidak ada.</p>{% endif %}
+
+<h2 id="static"><span class="num">E</span>Lampiran: Hasil Analisis Statis (static.json)</h2>
+{% if static %}
+  {% for kind, label in [("activities", "Activity"), ("services", "Service"), ("receivers", "Receiver"), ("providers", "Provider")] %}
+    {% if static.components[kind] %}
+    <h3>{{ label }} ({{ static.components[kind] | length }})</h3>
+    <p>{% for c in static.components[kind] %}<code>{{ c }}</code>{{ "<br>" | safe if not loop.last }}{% endfor %}</p>
+    {% endif %}
+  {% endfor %}
+  {% for kind in ["urls", "domains", "ips"] %}
+    {% if static.network[kind] %}
+    <h3>{{ kind | upper }}</h3>
+    <table><tr><th>Nilai</th><th>Ditemukan di</th></tr>
+      {% for n in static.network[kind] %}<tr><td><code>{{ n.value }}</code></td><td class="src">{{ n.evidence }}</td></tr>{% endfor %}
+    </table>
+    {% endif %}
+  {% endfor %}
+  {% if static.secrets %}
+  <h3>Secret hardcoded</h3>
+  <table><tr><th>Tipe</th><th>Nilai</th><th>Ditemukan di</th></tr>
+    {% for s in static.secrets %}<tr><td>{{ s.type }}</td><td><code>{{ s.value }}</code></td><td class="src">{{ s.evidence }}</td></tr>{% endfor %}
+  </table>
+  {% endif %}
+  {% if static.native_libs %}
+  <h3>Native library</h3>
+  <p>{% for l in static.native_libs %}<code>{{ l }}</code>{{ "<br>" | safe if not loop.last }}{% endfor %}</p>
+  {% endif %}
+{% else %}<p class="empty">Tidak ada.</p>{% endif %}
+</div>
+
+<footer>
+  Dibuat otomatis oleh APK Triage Sandbox · case <code>{{ case_id }}</code> · {{ generated_utc }} UTC.
+  Semua waktu dalam UTC. Sampel dianalisis pada salinan kerja; bukti asli disimpan read-only.
+</footer>
+</main>
+</body>
+</html>
