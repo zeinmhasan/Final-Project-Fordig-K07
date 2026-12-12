@@ -174,6 +174,9 @@ log_custody(case_dir, actor="static_scanner", action="static_scan", target="stat
 }
 ```
 
+- Field di atas **wajib** ada (dicek validator). **Boleh menambah field lain** (misalnya daftar API sensitif atau peringatan parsing), asalkan field wajib tidak diubah.
+- `sample.file_name` berisi nama salinan kerja (`sample.apk`). Laporan otomatis menampilkan nama file bukti asli dari `triage_summary.json`, jadi tidak perlu diakali.
+
 ### 4.3 `hooks.log` (Peran B, Modul 3). Format JSONL, satu baris = satu panggilan API.
 
 ```json
@@ -193,11 +196,11 @@ log_custody(case_dir, actor="static_scanner", action="static_scan", target="stat
   "sample": {"sha256": "...", "md5": "...", "package": "com.example.app"},
   "iocs": [
     {"type": "domain", "value": "evil.example", "source": ["static", "dynamic"],
-     "severity": "high", "evidence": ["static.json#network.domains", "dns.log:3", "flows.har#entries[0]"],
+     "severity": "high", "evidence": ["static.json#network.domains[0]", "dns.log:3", "flows.har#log.entries[0]"],
      "reason": "Domain tertanam di DEX dan benar-benar dihubungi saat runtime"}
   ],
   "behaviours": [
-    {"name": "Membaca SMS", "severity": "high", "evidence": ["static.json#permissions", "hooks.log:42"]}
+    {"name": "Membaca SMS", "severity": "high", "evidence": ["static.json#permissions[1]", "hooks.log:42"]}
   ],
   "generated_at_utc": "..."
 }
@@ -206,8 +209,20 @@ log_custody(case_dir, actor="static_scanner", action="static_scan", target="stat
 `type` yang dipakai: `domain`, `ip`, `url`, `hash`, `permission`, `string`, `secret`, `certificate`.
 `severity` yang dipakai: `low`, `medium`, `high`. `source` berisi `static` dan/atau `dynamic`.
 
+**Format `evidence` (WAJIB persis seperti ini supaya jadi tautan di laporan):**
+
+| Bukti dari | Tulis sebagai | Contoh |
+|---|---|---|
+| baris ke-N hooks.log | `hooks.log:N` (N mulai 1) | `hooks.log:42` |
+| baris ke-N dns.log | `dns.log:N` | `dns.log:3` |
+| request ke-i flows.har | `flows.har#log.entries[i]` (i mulai 0) | `flows.har#log.entries[0]` |
+| bagian static.json | `static.json#<path>` | `static.json#permissions[1]` |
+| custody log | `custody.jsonl#<action>` | `custody.jsonl#hash_input` |
+
 ### 4.6 `rules.yar` (Peran A, Modul 4)
 YARA rule yang valid (lolos `yara-python` compile), minimal **1 rule per sampel**, berdasarkan string unik dan hash. Setiap rule punya `meta: author, date, sample_sha256, description`.
+
+> ⚠️ **`classes.dex` di dalam APK terkompresi (deflate).** Rule berbasis string tidak akan pernah match kalau dijalankan langsung ke file APK. Uji rule string ke **file DEX hasil ekstrak** (`zipfile` → baca `classes*.dex` → `rules.match(data=...)`), dan pakai rule hash (`import "hash"`) untuk file APK.
 
 ### 4.7 Antarmuka Fungsi & Cara Cek Output
 
@@ -262,12 +277,26 @@ Setiap peran punya: **tugas**, **tools**, **output**, dan **Definition of Done (
 - [ ] Generate `rules.yar` dari string unik + hash, lalu **uji** rule-nya ke sampel (harus match) dan ke 1 APK bersih (tidak boleh match)
 - [ ] Panggil `log_custody(...)`
 
-**Tools:** `apktool`, `androguard`, `yara-python`, Python `re`, `json`
+**Tools:** `androguard`, `yara-python`, Python `re`, `json` (`apktool` opsional: butuh Java, dan androguard sudah cukup untuk semua checklist)
 **Output:** `static.json`, `iocs.json`, `rules.yar`
 **DoD:**
 - [ ] Jalan di ≥3 APK malware berbeda + 1 APK bersih tanpa error
 - [ ] Output lolos validasi format (cocok dengan kontrak §4.2 & §4.5)
 - [ ] Modul 4 tetap jalan walau output dinamis kosong/tidak ada (fallback hanya memakai statis)
+- [ ] APK bersih **tidak** menghasilkan temuan risiko tinggi (cek false positive)
+
+**Tips teknis (hemat waktu):**
+- androguard 4.x: `from androguard.core.apk import APK` dan `from androguard.core.dex import DEX`. Matikan log yang sangat ramai dengan `from loguru import logger; logger.remove()`.
+- APK bisa punya banyak DEX (`classes.dex`, `classes2.dex`, ...). Baca semuanya, jangan cuma `get_dex()`.
+- Malware sering **sengaja merusak manifest**: `APK()` tidak error, tapi getter seperti `get_androidversion_name()` bisa melempar `KeyError`. Bungkus setiap getter dengan `try/except` supaya scanner tidak berhenti.
+- Sumber false positive yang sering muncul:
+  - file sertifikat di `assets/` (DER, diawali byte `0x30 0x82`) berisi ratusan URL CRL
+  - OID sertifikat seperti `2.5.29.14` terlihat seperti IP
+  - nomor versi `1.2.3.4` terlihat seperti IP
+  - nama class `android.widget.Space` terlihat seperti domain
+  - resource bawaan library (`kotlin/`, `org/bouncycastle/`, `META-INF/`)
+- Lalu lintas bawaan Android (misalnya `connectivitycheck.gstatic.com`, `time.android.com`) akan muncul di `dns.log`. Jangan laporkan sebagai IOC.
+- APK bersih untuk uji false positive bisa diunduh dari F-Droid.
 
 ---
 
@@ -307,21 +336,23 @@ Setiap peran punya: **tugas**, **tools**, **output**, dan **Definition of Done (
 - Malware dengan native lib khusus ARM bisa gagal di emulator x86, jadi siapkan ARM translation atau image yang mendukung
 - Malware dengan anti-emulator/anti-Frida: catat sebagai temuan, jangan dianggap kegagalan tool
 - Windows Defender akan menghapus APK malware, jadi ekstrak & simpan sampel **di dalam VM Linux**
+- Kalau Hyper-V / WSL2 / Docker Desktop aktif di laptopmu, VirtualBox bisa sangat lambat atau gagal start VM. Alternatifnya: emulator Android SDK (AVD), atau emulator di dalam WSL2 (cek `ls /dev/kvm` di WSL; kalau ada, akselerasi KVM tersedia)
 
 ---
 
 ### 🅲 Peran C: Integrity, Report & Integrasi (Modul 2 + 5 + `triage.py`)
 
 **Modul 2: Protect (Hasher & Custody)**
-- [ ] `modules/common/custody.py`: fungsi `log_custody()` (append-only, UTC, opsional hash chain). **Selesaikan paling awal (tahap Fondasi)** karena dipakai semua orang
-- [ ] Buka zip berpassword → **hash SHA-256 + MD5 APK sebelum apa pun** → catat
-- [ ] Set file APK asli **read-only**; modul lain hanya bekerja pada salinan
-- [ ] Di akhir pipeline: hash ulang APK dan **bandingkan dengan hash awal** (`verify_input`). Kalau beda, tandai MERAH di laporan
-- [ ] Hash semua file output (`hash_output`)
-- [ ] (Nilai plus) Script `verify_custody.py` yang mengecek rantai `prev_entry_sha256` dan menunjukkan baris pertama yang rusak
+- [x] `modules/common/custody.py`: fungsi `log_custody()` (append-only, UTC, hash chain). **Selesaikan paling awal (tahap Fondasi)** karena dipakai semua orang
+- [x] Buka zip berpassword → **hash SHA-256 + MD5 APK sebelum apa pun** → catat
+- [x] Set file APK asli **read-only**; modul lain hanya bekerja pada salinan
+- [x] Hash ulang APK setelah semua modul analisis dan **bandingkan dengan hash awal** (`verify_input`). Kalau beda, tandai MERAH di laporan
+- [x] Hash semua file output (`hash_output`)
+- [x] (Nilai plus) Cek rantai `prev_entry_sha256`: `python -m modules.common.custody verify cases/<sha256>`
+- [ ] Uji `intake()` dengan zip AES asli dari MalwareBazaar
 
 **Modul 5: Report (Behaviour Report)**
-- [ ] Template HTML (Jinja2) berisi:
+- [x] Template HTML (Jinja2) berisi:
   1. Identitas sampel (nama, SHA-256, MD5, package, sertifikat)
   2. Ringkasan eksekutif ("Aplikasi ini membaca SMS dan mengirimnya ke evil.example")
   3. Permission berbahaya
@@ -330,15 +361,17 @@ Setiap peran punya: **tugas**, **tools**, **output**, dan **Definition of Done (
   6. YARA rule
   7. Bukti isolasi (tidak ada koneksi keluar)
   8. Status integritas (hash awal = hash akhir ✔)
-- [ ] Export ke PDF (`weasyprint` atau print browser)
+- [x] Export ke PDF (lewat Edge/Chrome headless, tanpa weasyprint)
+- [ ] Uji dengan output asli modul A & B
 
 **Integrasi: `triage.py`**
-- [ ] CLI satu perintah: argumen sample, password, out, `--static-only` (kalau lab bermasalah)
-- [ ] Urutan: Protect(hash) → Collect → Extract → Detect → Report → Protect(verify)
-- [ ] Satu modul gagal tidak menghentikan modul lain; error dicatat dan ditampilkan di laporan
-- [ ] Buat **fixture palsu** di `tests/fixtures/` (contoh `static.json`, `hooks.log`, dst. sesuai kontrak) supaya Report bisa dikembangkan sebelum modul lain selesai
+- [x] CLI satu perintah: argumen sample, password, out, `--static-only` (kalau lab bermasalah), `--fixtures`, `--no-pdf`
+- [x] Urutan: Protect(hash) → Collect → Extract → Detect → Protect(verify) → Report → Protect(hash output)
+- [x] Satu modul gagal tidak menghentikan modul lain; error dicatat dan ditampilkan di laporan
+- [x] Buat **fixture palsu** di `tests/fixtures/` (contoh `static.json`, `hooks.log`, dst. sesuai kontrak) supaya Report bisa dikembangkan sebelum modul lain selesai
+- [ ] Integrasi dengan modul asli A & B
 
-**Tools:** `hashlib`, `pyzipper`, `Jinja2`, `weasyprint`, `argparse`
+**Tools:** `hashlib`, `pyzipper`, `Jinja2`, Edge/Chrome headless (PDF), `argparse`
 **Output:** `custody.jsonl`, `report.html`, `report.pdf`, `triage.py`
 **DoD:**
 - [ ] `python triage.py <sample.zip>` jalan end-to-end di ≥3 sampel
@@ -399,7 +432,7 @@ Urutan tahap pengerjaan. Waktunya fleksibel: tahap berikutnya boleh dimulai begi
 | 2 Protect | C | 🟨 Dikerjakan | 2026-12-11 | Intake, verifikasi hash, hash output, custody chain **sudah jalan & dites**. Sisa: uji dengan zip AES asli dari MalwareBazaar |
 | 3 Extract + Lab | B | ⬜ Belum mulai (stub siap) | 2026-12-11 | Bangun lab isolasi dulu (`lab/SETUP_LAB.md`), baru `dynamic_runner.run()` |
 | 4 Detect | A | ⬜ Belum mulai (stub siap) | 2026-12-11 | Kembangkan dengan `tests/fixtures/` tanpa menunggu modul 3 |
-| 5 Report | C | 🟨 Dikerjakan (inti selesai) | 2026-12-12 | HTML + PDF jalan dan dites dengan fixture. Sisa: uji dengan output asli modul A & B |
+| 5 Report | C | 🟦 Menunggu modul lain | 2026-12-12 | HTML + PDF selesai & dites; menampilkan nama file bukti asli. Tinggal uji dengan output asli modul A & B |
 | `triage.py` | C | 🟨 Dikerjakan | 2026-12-12 | Urutan baru: verifikasi bukti sebelum report; flag `--no-pdf`. Sisa: integrasi modul asli |
 
 Legenda status: ⬜ Belum mulai · 🟨 Dikerjakan · 🟦 Menunggu modul lain · 🟥 Blocked · ✅ Selesai (DoD terpenuhi)
@@ -423,6 +456,24 @@ Legenda status: ⬜ Belum mulai · 🟨 Dikerjakan · 🟦 Menunggu modul lain �
 ```
 
 <!-- ==== TULIS ENTRI BARU DI BAWAH GARIS INI ==== -->
+
+### [2026-12-12 07:31 WIB] zeinmhasan | Perbaikan report + pembaruan dokumen (Peran C)
+**Dikerjakan:**
+- Report: "Nama file" sekarang menampilkan nama file bukti asli, bukan `sample.apk`
+- §4.2: field tambahan di static.json diperbolehkan asal field wajib tetap ada
+- §4.5: contoh `evidence` diperbaiki ke format yang benar (`flows.har#log.entries[0]`, `static.json#permissions[1]`), plus tabel format bukti
+- §4.6: peringatan bahwa DEX di dalam APK terkompresi, jadi rule YARA string harus diuji ke DEX hasil ekstrak
+- §5 Peran A: tips teknis androguard, manifest rusak, dan sumber false positive; DoD tambahan "APK bersih tidak menghasilkan temuan risiko tinggi"
+- §5 Peran B: alternatif kalau VirtualBox bentrok dengan Hyper-V/WSL2
+- §5 Peran C: checklist diperbarui
+**Hasil / Bukti:**
+- `pytest` → 24 passed
+**Masalah / Blocker:**
+- Belum ada
+**Next Step:**
+- **Peran A: baca ulang §4.5 (format evidence) & tips di §5 sebelum mulai coding**
+- Peran B: cek dulu apakah VirtualBox jalan normal di laptopmu (lihat risiko di §5)
+- Peran C: uji intake dengan zip AES asli
 
 ### [2026-12-12 07:07 WIB] zeinmhasan | Modul 5 Report + triage.py (Peran C)
 **Dikerjakan:**
