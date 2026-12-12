@@ -18,7 +18,7 @@ def test_pipeline_with_fixtures(tmp_path):
     sha, _ = hash_file(apk)
     out = tmp_path / "cases"
 
-    rc = triage.main([str(apk), "--out", str(out), "--fixtures"])
+    rc = triage.main([str(apk), "--out", str(out), "--fixtures", "--no-pdf"])
     assert rc == 0
 
     case = out / sha
@@ -40,7 +40,7 @@ def test_zip_wrapper_is_unpacked(tmp_path):
     with zipfile.ZipFile(wrapper, "w") as zf:
         zf.write(apk, f"{sha}.apk")
 
-    rc = triage.main([str(wrapper), "--out", str(tmp_path / "cases"), "--static-only"])
+    rc = triage.main([str(wrapper), "--out", str(tmp_path / "cases"), "--static-only", "--no-pdf"])
     assert rc == 0
     actions = [e["action"] for e in read_custody(tmp_path / "cases" / sha)]
     assert "extract_zip" in actions

@@ -2,7 +2,7 @@
 
 Menjalankan seluruh alur dalam satu perintah:
 
-    Protect(hash) -> Collect -> Extract -> Detect -> Report -> Protect(verify + hash output)
+    Protect(hash) -> Collect -> Extract -> Detect -> Protect(verify) -> Report -> Protect(hash output)
 
 Contoh:
     python triage.py samples/sample.zip                      # zip MalwareBazaar, password "infected"
@@ -83,6 +83,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--static-only", action="store_true", help="lewati analisis dinamis (modul 3)")
     ap.add_argument("--fixtures", action="store_true",
                     help="isi modul yang belum diimplementasikan dengan data contoh (untuk pengembangan)")
+    ap.add_argument("--no-pdf", action="store_true", help="jangan buat report.pdf (lebih cepat)")
     args = ap.parse_args(argv)
 
     started = utc_now()
@@ -112,6 +113,12 @@ def main(argv: list[str] | None = None) -> int:
     steps["detect_iocs"] = _run_step("detect_iocs", lambda: indicator_builder.run(case_dir), case_dir, args.fixtures)
     steps["detect_yara"] = _run_step("detect_yara", lambda: yara_gen.run(case_dir), case_dir, args.fixtures)
 
+    # Bukti diverifikasi setelah semua modul analisis selesai (report tidak menyentuh apk),
+    # supaya status integritas bisa ditampilkan di laporan.
+    print("[*] protect: verify input")
+    integrity_ok = hasher.verify_input(case_dir, intake.evidence_apk, intake.sha256)
+    print(f"    {'OK' if integrity_ok else 'MISMATCH'}")
+
     # Summary ditulis sebelum report supaya report bisa menampilkan status tiap langkah
     summary = {
         "sample": {"input": str(args.sample), "sha256": intake.sha256, "md5": intake.md5,
@@ -119,14 +126,15 @@ def main(argv: list[str] | None = None) -> int:
         "started_utc": started,
         "options": {"static_only": args.static_only, "fixtures": args.fixtures},
         "steps": steps,
+        "integrity": {"input_unchanged": integrity_ok},
     }
     summary_path = case_dir / "triage_summary.json"
     summary_path.write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
 
-    steps["report"] = _run_step("report", lambda: report_builder.run(case_dir), case_dir, args.fixtures)
+    steps["report"] = _run_step("report", lambda: report_builder.run(case_dir, pdf=not args.no_pdf),
+                                case_dir, args.fixtures)
 
-    print("[*] protect: verify & hash output")
-    integrity_ok = hasher.verify_input(case_dir, intake.evidence_apk, intake.sha256)
+    print("[*] protect: hash output")
     output_hashes = hasher.hash_outputs(case_dir)
     chain = verify_chain(case_dir)
 

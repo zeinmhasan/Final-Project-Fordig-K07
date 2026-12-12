@@ -219,7 +219,9 @@ Setiap modul punya satu fungsi `run(...)` yang dipanggil `triage.py`. **Jangan u
 | 3 Extract | `modules.extract.dynamic_runner.run(apk_path, case_dir, static_path=None) -> list[Path]` | `hooks.log`, `flows.har`, `dns.log` |
 | 4 Detect | `modules.detect.indicator_builder.run(case_dir) -> Path` | `iocs.json` |
 | 4 Detect | `modules.detect.yara_gen.run(case_dir) -> Path` | `rules.yar` |
-| 5 Report | `modules.report.report_builder.run(case_dir) -> Path` | `report.html` |
+| 5 Report | `modules.report.report_builder.run(case_dir, pdf=True) -> Path` | `report.html`, `report.pdf` |
+
+> **Untuk Peran A:** tulis `evidence` persis dengan format `hooks.log:N`, `dns.log:N`, `flows.har#log.entries[i]`, `static.json#...`. Dengan format ini, bukti otomatis jadi tautan yang bisa diklik di laporan (lihat `modules/report/README.md`).
 
 - `apk_path` selalu salinan kerja (`cases/<sha256>/work/sample.apk`), bukan bukti asli.
 - Contoh output yang benar ada di `tests/fixtures/`. Selama modul lain belum jadi, kembangkan modulmu memakai file-file itu.
@@ -397,8 +399,8 @@ Urutan tahap pengerjaan. Waktunya fleksibel: tahap berikutnya boleh dimulai begi
 | 2 Protect | C | 🟨 Dikerjakan | 2026-12-11 | Intake, verifikasi hash, hash output, custody chain **sudah jalan & dites**. Sisa: uji dengan zip AES asli dari MalwareBazaar |
 | 3 Extract + Lab | B | ⬜ Belum mulai (stub siap) | 2026-12-11 | Bangun lab isolasi dulu (`lab/SETUP_LAB.md`), baru `dynamic_runner.run()` |
 | 4 Detect | A | ⬜ Belum mulai (stub siap) | 2026-12-11 | Kembangkan dengan `tests/fixtures/` tanpa menunggu modul 3 |
-| 5 Report | C | ⬜ Belum mulai (stub siap) | 2026-12-11 | Template HTML dari fixture + `triage_summary.json` |
-| `triage.py` | C | 🟨 Dikerjakan | 2026-12-11 | Pipeline end-to-end sudah jalan dengan `--fixtures`. Sisa: integrasi modul asli |
+| 5 Report | C | 🟨 Dikerjakan (inti selesai) | 2026-12-12 | HTML + PDF jalan dan dites dengan fixture. Sisa: uji dengan output asli modul A & B |
+| `triage.py` | C | 🟨 Dikerjakan | 2026-12-12 | Urutan baru: verifikasi bukti sebelum report; flag `--no-pdf`. Sisa: integrasi modul asli |
 
 Legenda status: ⬜ Belum mulai · 🟨 Dikerjakan · 🟦 Menunggu modul lain · 🟥 Blocked · ✅ Selesai (DoD terpenuhi)
 
@@ -421,6 +423,22 @@ Legenda status: ⬜ Belum mulai · 🟨 Dikerjakan · 🟦 Menunggu modul lain �
 ```
 
 <!-- ==== TULIS ENTRI BARU DI BAWAH GARIS INI ==== -->
+
+### [2026-12-12 07:07 WIB] zeinmhasan | Modul 5 Report + triage.py (Peran C)
+**Dikerjakan:**
+- `report_builder.py` + template `report.html.j2`: ringkasan otomatis, identitas sampel, permission, perilaku & IOC dengan **bukti yang bisa diklik** ke lampiran, timeline UTC gabungan, penilaian isolasi otomatis (IP publik = GAGAL), integritas & custody chain, YARA, status modul, lampiran A–E
+- Export PDF lewat Edge/Chrome headless (tanpa weasyprint)
+- Peringatan merah otomatis kalau laporan memakai data fixture
+- Semua string dari APK di-escape, sehingga malware tidak bisa menyisipkan script ke laporan
+- `triage.py`: verifikasi hash bukti dipindah sebelum report, ditambah flag `--no-pdf`
+**Hasil / Bukti:**
+- `pytest` → 24 passed (8 tes baru untuk report)
+- `python triage.py <apk> --fixtures` → report.html + report.pdf jadi, integritas OK
+**Masalah / Blocker:**
+- Belum ada
+**Next Step:**
+- Peran A: pakai format `evidence` di §4.7 supaya tautan bukti di laporan jalan
+- Peran C: uji `intake()` dengan zip AES asli MalwareBazaar; uji report dengan output asli begitu modul A/B masuk
 
 ### [2026-12-11 16:14 WIB] zeinmhasan | Inisiasi repo (Peran C)
 **Dikerjakan:**
