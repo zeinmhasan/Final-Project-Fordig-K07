@@ -218,7 +218,9 @@ def build_context(case_dir: Path) -> dict:
         "generated_utc": utc_now(),
         "case_id": case_dir.name,
         "sample": {
-            "file_name": (static or {}).get("sample", {}).get("file_name") or Path(sample.get("input", "")).name or "-",
+            # nama file bukti asli (input triage), bukan nama salinan kerja (sample.apk)
+            "file_name": Path(sample["input"]).name if sample.get("input")
+            else (static or {}).get("sample", {}).get("file_name") or "-",
             "sha256": sample.get("sha256") or hash_input.get("sha256") or case_dir.name,
             "md5": sample.get("md5") or hash_input.get("md5") or "-",
             "package": (static or {}).get("package") or (iocs or {}).get("sample", {}).get("package") or "-",

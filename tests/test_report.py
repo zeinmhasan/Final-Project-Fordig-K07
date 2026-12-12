@@ -29,6 +29,7 @@ def test_full_report(tmp_path):
     case = _case(tmp_path)
     html = report_builder.run(case, pdf=False).read_text(encoding="utf-8")
     assert "com.example.fakebank" in html
+    assert "sample.zip" in html                                       # nama file bukti asli, bukan salinan kerja
     assert 'href="#hooks-5"' in html and 'id="hooks-5"' in html       # bukti tertaut ke lampiran
     assert 'href="#har-0"' in html and 'id="har-0"' in html
     assert "Terisolasi" in html
