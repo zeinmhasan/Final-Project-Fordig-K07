@@ -196,7 +196,7 @@ sebelum sampel sempat menghapusnya, lalu di-hash dan dicatat di custody log.</p>
   <tr><th>File</th><th>Hash</th><th>Ukuran</th><th>Asal</th></tr>
   {% for p in payloads %}
   <tr>
-    <td class="nowrap"><code title="dynamic/{{ p.file }}">{{ ("dynamic/" ~ p.file) | evlabel }}</code>{% if p.is_dex %} <span class="badge st-na">DEX</span>{% endif %}
+    <td class="nowrap"><code title="dynamic/{{ p.file }}">{{ ("dynamic/" ~ p.file) | evlabel }}</code>{% if p.kind %} <span class="badge st-na">{{ p.kind }}</span>{% endif %}
         {% if not p.present %} <span class="badge st-fail">file hilang</span>{% endif %}</td>
     <td><span class="src">sha256 {{ p.sha256 }}<br>md5 {{ p.md5 }}</span></td>
     <td class="nowrap">{{ "{:,}".format(p.size or 0) }} byte</td>
