@@ -1,278 +1,251 @@
-// Modul 3: Frida hooks (Peran B)
+// Modul 3: Frida hooks (Peran B), untuk Frida 16.x (Java bridge bawaan).
 //
-// Setiap panggilan API yang di-hook dikirim lewat send() sebagai satu objek,
-// lalu dynamic_runner.py menulisnya ke hooks.log (JSONL), satu baris per event.
+// Setiap panggilan API yang di-hook dikirim lewat send({type: "hook", category, api, args}).
+// sandbox_worker.py memberi cap waktu UTC dari sisi host lalu menulisnya ke hooks.log (§4.3).
 //
-// Format WAJIB (PEMBAGIAN_TUGAS.md §4.3):
-//   {"ts_utc": "2026-12-11T08:35:12Z", "category": "network",
-//    "api": "java.net.URL.openConnection", "args": {"url": "http://..."}, "pid": 1234}
-//
-// category valid: network, dns, file, sms, contacts, device_id, location,
-//                 crypto, prefs, exec, reflection, dex_load
+// category: network, dns, file, sms, contacts, device_id, location, crypto, prefs, exec,
+//           reflection, dex_load
 
 "use strict";
 
-function utcNow() {
-    return new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+var MAX_PER_API = 150;      // cegah banjir event dari API yang dipanggil terus-menerus
+var MAX_STR = 600;
+var counts = {};
+
+function clip(v) {
+  if (v === null || v === undefined) return null;
+  var s;
+  try { s = String(v); } catch (e) { s = "<?>"; }
+  return s.length > MAX_STR ? s.substring(0, MAX_STR) + "...(" + s.length + ")" : s;
 }
 
-function safeStr(val, maxLen) {
-    maxLen = maxLen || 300;
-    if (val === null || val === undefined) {
-        return "";
-    }
-    try {
-        var s = String(val);
-        return s.length > maxLen ? s.substring(0, maxLen) + "..." : s;
-    } catch (e) {
-        return "<unprintable>";
-    }
+function hex(bytes, max) {
+  if (!bytes) return null;
+  var n = Math.min(bytes.length, max || 64), out = "";
+  for (var i = 0; i < n; i++) out += ("0" + (bytes[i] & 0xff).toString(16)).slice(-2);
+  return bytes.length > n ? out + "..." : out;
 }
+
+var dumping = false;        // true saat hook sendiri menulis file dump (jangan dicatat sebagai aktivitas sampel)
+var dumpSeq = 0;
 
 function emit(category, api, args) {
-    try {
-        send({
-            ts_utc: utcNow(),
-            category: category,
-            api: api,
-            args: args || {},
-            pid: Process.id
-        });
-    } catch (e) {
-        // jangan sampai error logging menghentikan aplikasi target
-    }
+  if (dumping) return;
+  counts[api] = (counts[api] || 0) + 1;
+  if (counts[api] > MAX_PER_API) return;
+  send({ type: "hook", category: category, api: api, args: args || {} });
 }
 
-function safeHook(name, fn) {
-    try {
-        fn();
-    } catch (e) {
-        // class/method bisa tidak ada di APK tertentu (mis. okhttp3) — lewati dengan aman
-    }
+// Hook semua overload sebuah method. mapArgs(argsArray, self, ret) -> objek args untuk dicatat.
+function hookAll(className, method, category, mapArgs, opts) {
+  opts = opts || {};
+  var C;
+  try { C = Java.use(className); } catch (e) { return; }
+  if (!C[method]) return;
+  C[method].overloads.forEach(function (ov) {
+    ov.implementation = function () {
+      var args = Array.prototype.slice.call(arguments);
+      var ret = ov.apply(this, arguments);
+      try {
+        var mapped = mapArgs ? mapArgs(args, this, ret) : {};
+        if (mapped !== false) emit(category, className + "." + method, mapped);
+      } catch (e) { /* jangan pernah membuat aplikasi crash karena hook */ }
+      return ret;
+    };
+  });
 }
 
 Java.perform(function () {
-    // ------------------------------------------------------------------ 1. NETWORK & DNS
-    safeHook("URL.openConnection", function () {
-        var URL = Java.use("java.net.URL");
-        var isNet = function (u) {
-            return /^(https?|ftp|wss?):\/\//i.test(u);
-        };
-        URL.openConnection.overload().implementation = function () {
-            var u = safeStr(this.toString());
-            if (isNet(u)) {
-                emit("network", "java.net.URL.openConnection", { url: u });
-            }
-            return this.openConnection();
-        };
-        URL.openConnection.overload("java.net.Proxy").implementation = function (proxy) {
-            var u = safeStr(this.toString());
-            if (isNet(u)) {
-                emit("network", "java.net.URL.openConnection", {
-                    url: u,
-                    proxy: safeStr(proxy)
-                });
-            }
-            return this.openConnection(proxy);
-        };
-    });
+  // ------------------------------------------------------------------ jaringan
+  hookAll("java.net.URL", "$init", "network", function (a, self) { return { url: clip(self.toString()) }; });
+  hookAll("java.net.URL", "openConnection", "network", function (a, self) { return { url: clip(self.toString()) }; });
+  hookAll("java.net.HttpURLConnection", "setRequestMethod", "network", function (a, self) {
+    return { method: clip(a[0]), url: clip(self.getURL()) };
+  });
+  hookAll("okhttp3.OkHttpClient", "newCall", "network", function (a) {
+    return { url: clip(a[0].url()), method: clip(a[0].method()) };
+  });
+  hookAll("java.net.Socket", "connect", "network", function (a) { return { address: clip(a[0]) }; });
+  hookAll("android.webkit.WebView", "loadUrl", "network", function (a) { return { url: clip(a[0]) }; });
+  hookAll("android.webkit.WebView", "addJavascriptInterface", "network", function (a) {
+    return { interface_name: clip(a[1]), object: clip(a[0] ? a[0].getClass().getName() : null) };
+  });
 
-    safeHook("HttpURLConnection.connect", function () {
-        var HttpURLConnection = Java.use("java.net.HttpURLConnection");
-        HttpURLConnection.setRequestMethod.implementation = function (method) {
-            emit("network", "java.net.HttpURLConnection.setRequestMethod", {
-                url: safeStr(this.getURL()),
-                method: safeStr(method)
-            });
-            return this.setRequestMethod(method);
-        };
-    });
+  // ------------------------------------------------------------------ DNS
+  hookAll("java.net.InetAddress", "getByName", "dns", function (a) { return { host: clip(a[0]) }; });
+  hookAll("java.net.InetAddress", "getAllByName", "dns", function (a) { return { host: clip(a[0]) }; });
 
-    safeHook("okhttp3.OkHttpClient.newCall", function () {
-        var OkHttpClient = Java.use("okhttp3.OkHttpClient");
-        OkHttpClient.newCall.implementation = function (request) {
-            try {
-                emit("network", "okhttp3.OkHttpClient.newCall", {
-                    url: safeStr(request.url().toString()),
-                    method: safeStr(request.method())
-                });
-            } catch (e) {
-                emit("network", "okhttp3.OkHttpClient.newCall", { request: safeStr(request) });
-            }
-            return this.newCall(request);
-        };
-    });
+  // ------------------------------------------------------------------ SMS
+  hookAll("android.telephony.SmsManager", "sendTextMessage", "sms", function (a) {
+    return { to: clip(a[0]), text: clip(a[2]) };
+  });
+  hookAll("android.telephony.SmsManager", "sendMultipartTextMessage", "sms", function (a) {
+    return { to: clip(a[0]), parts: clip(a[2]) };
+  });
+  hookAll("android.telephony.SmsMessage", "getMessageBody", "sms", function (a, self, ret) {
+    return { body: clip(ret), from: clip(self.getOriginatingAddress()) };
+  });
 
-    safeHook("java.net.Socket", function () {
-        var Socket = Java.use("java.net.Socket");
-        Socket.$init.overload("java.lang.String", "int").implementation = function (host, port) {
-            emit("network", "java.net.Socket.<init>", { host: safeStr(host), port: port });
-            return this.$init(host, port);
-        };
-        Socket.connect.overload("java.net.SocketAddress", "int").implementation = function (endpoint, timeout) {
-            emit("network", "java.net.Socket.connect", { endpoint: safeStr(endpoint), timeout: timeout });
-            return this.connect(endpoint, timeout);
-        };
-    });
+  // ------------------------------------------------------------------ content provider (SMS / kontak / log panggilan)
+  hookAll("android.content.ContentResolver", "query", "contacts", function (a) {
+    var uri = clip(a[0]);
+    if (!uri) return false;
+    var cat = uri.indexOf("content://sms") === 0 || uri.indexOf("content://mms") === 0 ? "sms"
+      : uri.indexOf("contacts") >= 0 ? "contacts"
+      : uri.indexOf("call_log") >= 0 ? "contacts" : null;
+    if (!cat) return false;
+    emit(cat, "android.content.ContentResolver.query", { uri: uri });
+    return false;  // sudah di-emit dengan kategori yang tepat
+  });
 
-    safeHook("InetAddress.getByName", function () {
-        var InetAddress = Java.use("java.net.InetAddress");
-        InetAddress.getByName.overload("java.lang.String").implementation = function (host) {
-            emit("dns", "java.net.InetAddress.getByName", { host: safeStr(host) });
-            return this.getByName(host);
-        };
-        InetAddress.getAllByName.overload("java.lang.String").implementation = function (host) {
-            emit("dns", "java.net.InetAddress.getAllByName", { host: safeStr(host) });
-            return this.getAllByName(host);
-        };
-    });
+  // ------------------------------------------------------------------ ID perangkat
+  ["getDeviceId", "getImei", "getMeid", "getSubscriberId", "getLine1Number", "getSimSerialNumber",
+   "getNetworkOperatorName", "getSimOperator"].forEach(function (m) {
+    hookAll("android.telephony.TelephonyManager", m, "device_id", function (a, self, ret) { return { value: clip(ret) }; });
+  });
+  hookAll("android.provider.Settings$Secure", "getString", "device_id", function (a, self, ret) {
+    return a[1] === "android_id" ? { name: "android_id", value: clip(ret) } : false;
+  });
+  hookAll("android.accounts.AccountManager", "getAccounts", "device_id", function () { return {}; });
 
-    // ------------------------------------------------------------------ 2. SMS, CONTACTS, DEVICE ID, LOCATION
-    safeHook("SmsManager.sendTextMessage", function () {
-        var SmsManager = Java.use("android.telephony.SmsManager");
-        SmsManager.sendTextMessage.overload(
-            "java.lang.String", "java.lang.String", "java.lang.String",
-            "android.app.PendingIntent", "android.app.PendingIntent"
-        ).implementation = function (dest, scAddr, text, sentIntent, deliveryIntent) {
-            emit("sms", "android.telephony.SmsManager.sendTextMessage", {
-                destination: safeStr(dest),
-                text: safeStr(text, 160)
-            });
-            return this.sendTextMessage(dest, scAddr, text, sentIntent, deliveryIntent);
-        };
-    });
+  // ------------------------------------------------------------------ lokasi
+  hookAll("android.location.LocationManager", "getLastKnownLocation", "location", function (a) { return { provider: clip(a[0]) }; });
+  hookAll("android.location.LocationManager", "requestLocationUpdates", "location", function (a) { return { provider: clip(a[0]) }; });
 
-    safeHook("ContentResolver.query", function () {
-        var ContentResolver = Java.use("android.content.ContentResolver");
-        var logQuery = function (uri) {
-            var u = safeStr(uri);
-            var lower = u.toLowerCase();
-            if (lower.indexOf("sms") !== -1 || lower.indexOf("mms") !== -1) {
-                emit("sms", "android.content.ContentResolver.query", { uri: u });
-            } else if (lower.indexOf("contact") !== -1 || lower.indexOf("call_log") !== -1) {
-                emit("contacts", "android.content.ContentResolver.query", { uri: u });
-            }
-        };
-        ContentResolver.query.overload(
-            "android.net.Uri", "[Ljava.lang.String;", "java.lang.String",
-            "[Ljava.lang.String;", "java.lang.String"
-        ).implementation = function (uri, proj, sel, selArgs, sort) {
-            logQuery(uri);
-            return this.query(uri, proj, sel, selArgs, sort);
-        };
-        ContentResolver.query.overload(
-            "android.net.Uri", "[Ljava.lang.String;", "android.os.Bundle",
-            "android.os.CancellationSignal"
-        ).implementation = function (uri, proj, queryArgs, signal) {
-            logQuery(uri);
-            return this.query(uri, proj, queryArgs, signal);
-        };
-    });
+  // ------------------------------------------------------------------ file & preferences
+  hookAll("java.io.FileOutputStream", "$init", "file", function (a) { return { path: clip(a[0]) }; });
+  hookAll("java.io.File", "delete", "file", function (a, self) { return { path: clip(self.getAbsolutePath()) }; });
+  hookAll("android.app.SharedPreferencesImpl$EditorImpl", "putString", "prefs", function (a) {
+    return { key: clip(a[0]), value: clip(a[1]) };
+  });
 
-    safeHook("TelephonyManager", function () {
-        var TM = Java.use("android.telephony.TelephonyManager");
-        ["getDeviceId", "getImei", "getSubscriberId", "getLine1Number", "getSimSerialNumber"].forEach(function (m) {
-            safeHook("TelephonyManager." + m, function () {
-                if (TM[m] && TM[m].overload()) {
-                    TM[m].overload().implementation = function () {
-                        emit("device_id", "android.telephony.TelephonyManager." + m, {});
-                        return this[m]();
-                    };
-                }
-            });
-        });
+  // ------------------------------------------------------------------ eksekusi & kode dinamis
+  hookAll("java.lang.Runtime", "exec", "exec", function (a) { return { command: clip(a[0]) }; });
+  hookAll("java.lang.ProcessBuilder", "start", "exec", function (a, self) { return { command: clip(self.command()) }; });
+  // Payload yang dimuat dinamis disalin ke folder data aplikasi; worker menariknya lewat adb (root).
+  // Dropper biasanya menghapus file payload setelah dimuat, jadi salinan harus dibuat di dalam hook.
+  function dumpTarget() {
+    var pkg = Java.use("android.app.ActivityThread").currentPackageName();
+    dumpSeq += 1;
+    return "/data/data/" + pkg + "/fp_dump_" + dumpSeq + ".dex";
+  }
+  function dumpBuffers(bufs) {
+    var FOS = Java.use("java.io.FileOutputStream");
+    var out = [];
+    bufs.forEach(function (bb) {
+      var dst = dumpTarget();
+      dumping = true;
+      try {
+        var d = bb.duplicate();
+        d.rewind();
+        var ch = FOS.$new(dst).getChannel();
+        var n = ch.write(d);
+        ch.close();
+        out.push({ dumped: dst, size: n });
+      } catch (e) { out.push({ dump_error: clip(e) }); }
+      dumping = false;
     });
+    return out;
+  }
+  function dumpFile(src) {
+    var dst = dumpTarget();
+    dumping = true;
+    try {
+      var FIS = Java.use("java.io.FileInputStream"), FOS = Java.use("java.io.FileOutputStream");
+      var inCh = FIS.$new(src).getChannel(), outCh = FOS.$new(dst).getChannel();
+      var n = inCh.transferTo(0, inCh.size(), outCh);
+      inCh.close(); outCh.close();
+      return { dumped: dst, size: n };
+    } catch (e) { return { dump_error: clip(e) }; }
+    finally { dumping = false; }
+  }
+  hookAll("dalvik.system.DexClassLoader", "$init", "dex_load", function (a) {
+    // dexPath bisa berisi beberapa file dipisah ":" (kadang diawali ":" kosong, seperti pada Cerberus)
+    var parts = String(a[0]).split(":").filter(function (p) { return p.length > 0; });
+    return { path: clip(a[0]), dumps: parts.map(function (p) { return dumpFile(p); }) };
+  });
+  hookAll("dalvik.system.InMemoryDexClassLoader", "$init", "dex_load", function (a) {
+    var bufs = [];
+    var first = a[0];
+    if (first && first.length !== undefined && typeof first !== "string") {
+      for (var i = 0; i < first.length; i++) bufs.push(first[i]);    // ByteBuffer[] (API 29+)
+    } else if (first) {
+      bufs.push(first);                                               // ByteBuffer
+    }
+    return { source: "memory", dumps: dumpBuffers(bufs) };
+  });
+  hookAll("dalvik.system.DexFile", "loadDex", "dex_load", function (a) {
+    var d = dumpFile(String(a[0]));
+    return { path: clip(a[0]), dumped: d.dumped, size: d.size };
+  });
+  hookAll("java.lang.System", "loadLibrary", "dex_load", function (a) { return { library: clip(a[0]) }; });
+  hookAll("java.lang.reflect.Method", "invoke", "reflection", function (a, self) {
+    var cls = clip(self.getDeclaringClass().getName());
+    if (/^(java|javax|android|androidx|kotlin|com\.android|dalvik)\./.test(cls)) return false;  // abaikan framework
+    return { method: cls + "." + clip(self.getName()) };
+  });
 
-    safeHook("Settings.Secure.getString", function () {
-        var Secure = Java.use("android.provider.Settings$Secure");
-        Secure.getString.overload("android.content.ContentResolver", "java.lang.String").implementation = function (cr, name) {
-            if (name === "android_id") {
-                emit("device_id", "android.provider.Settings$Secure.getString", { name: "android_id" });
-            }
-            return this.getString(cr, name);
-        };
-    });
+  // ------------------------------------------------------------------ kripto
+  hookAll("javax.crypto.Cipher", "getInstance", "crypto", function (a) { return { transformation: clip(a[0]) }; });
+  hookAll("javax.crypto.spec.SecretKeySpec", "$init", "crypto", function (a) {
+    return { algorithm: clip(a[a.length - 1]), key_hex: hex(a[0], 64) };
+  });
+  hookAll("javax.crypto.Cipher", "doFinal", "crypto", function (a, self, ret) {
+    return { algorithm: clip(self.getAlgorithm()), input_hex: a.length ? hex(a[0], 48) : null, output_hex: hex(ret, 48) };
+  });
 
-    safeHook("LocationManager", function () {
-        var LM = Java.use("android.location.LocationManager");
-        LM.getLastKnownLocation.overload("java.lang.String").implementation = function (provider) {
-            emit("location", "android.location.LocationManager.getLastKnownLocation", { provider: safeStr(provider) });
-            return this.getLastKnownLocation(provider);
-        };
-        LM.requestLocationUpdates.overload(
-            "java.lang.String", "long", "float", "android.location.LocationListener"
-        ).implementation = function (provider, minTime, minDist, listener) {
-            emit("location", "android.location.LocationManager.requestLocationUpdates", {
-                provider: safeStr(provider),
-                minTime: minTime
-            });
-            return this.requestLocationUpdates(provider, minTime, minDist, listener);
-        };
-    });
+  // ------------------------------------------------------------------ bypass SSL pinning (supaya HTTPS terbaca)
+  try {
+    var Pinner = Java.use("okhttp3.CertificatePinner");
+    Pinner.check.overloads.forEach(function (ov) { ov.implementation = function () {}; });
+  } catch (e) {}
+  try {
+    var TMI = Java.use("com.android.org.conscrypt.TrustManagerImpl");
+    TMI.verifyChain.implementation = function (untrusted) { return untrusted; };
+  } catch (e) {}
 
-    // ------------------------------------------------------------------ 3. FILE & SHARED PREFERENCES
-    safeHook("FileOutputStream", function () {
-        var FOS = Java.use("java.io.FileOutputStream");
-        FOS.$init.overload("java.io.File", "boolean").implementation = function (file, append) {
-            var p = safeStr(file ? file.getAbsolutePath() : "");
-            if (p && p.indexOf("/proc/") === -1 && p.indexOf("/dev/") === -1) {
-                emit("file", "java.io.FileOutputStream.<init>", { path: p, append: !!append });
-            }
-            return this.$init(file, append);
-        };
-        FOS.$init.overload("java.lang.String", "boolean").implementation = function (name, append) {
-            var p = safeStr(name);
-            if (p && p.indexOf("/proc/") === -1 && p.indexOf("/dev/") === -1) {
-                emit("file", "java.io.FileOutputStream.<init>", { path: p, append: !!append });
-            }
-            return this.$init(name, append);
-        };
-    });
-
-    safeHook("SharedPreferences.Editor", function () {
-        var EditorImpl = Java.use("android.app.SharedPreferencesImpl$EditorImpl");
-        EditorImpl.putString.implementation = function (key, value) {
-            emit("prefs", "android.content.SharedPreferences$Editor.putString", {
-                key: safeStr(key),
-                value: safeStr(value, 120)
-            });
-            return this.putString(key, value);
-        };
-    });
-
-    // ------------------------------------------------------------------ 4. EXEC, DEX LOAD, REFLECTION, CRYPTO
-    safeHook("Runtime.exec", function () {
-        var Runtime = Java.use("java.lang.Runtime");
-        Runtime.exec.overload("java.lang.String").implementation = function (cmd) {
-            emit("exec", "java.lang.Runtime.exec", { cmd: safeStr(cmd) });
-            return this.exec(cmd);
-        };
-        Runtime.exec.overload("[Ljava.lang.String;").implementation = function (cmds) {
-            var joined = [];
-            for (var i = 0; i < cmds.length; i++) {
-                joined.push(safeStr(cmds[i], 80));
-            }
-            emit("exec", "java.lang.Runtime.exec", { cmd: joined.join(" ") });
-            return this.exec(cmds);
-        };
-    });
-
-    safeHook("DexClassLoader", function () {
-        var DCL = Java.use("dalvik.system.DexClassLoader");
-        DCL.$init.implementation = function (dexPath, optDir, libPath, parent) {
-            emit("dex_load", "dalvik.system.DexClassLoader.<init>", {
-                dexPath: safeStr(dexPath),
-                optDir: safeStr(optDir)
-            });
-            return this.$init(dexPath, optDir, libPath, parent);
-        };
-    });
-
-    safeHook("Cipher.getInstance", function () {
-        var Cipher = Java.use("javax.crypto.Cipher");
-        Cipher.getInstance.overload("java.lang.String").implementation = function (transformation) {
-            emit("crypto", "javax.crypto.Cipher.getInstance", { transformation: safeStr(transformation) });
-            return this.getInstance(transformation);
-        };
-    });
+  send({ type: "ready" });
 });
+
+// ------------------------------------------------------------------ native (libc)
+// Malware sering membuka koneksi dari kode native (.so) yang tidak lewat API Java.
+// Hook ini berjalan di proses aplikasi, jadi semua yang tercatat pasti berasal dari sampel.
+function sockaddrToIp(sa) {
+  var family = sa.readU16();
+  if (family === 2) {            // AF_INET
+    var port = (sa.add(2).readU8() << 8) | sa.add(3).readU8();
+    var b = sa.add(4).readByteArray(4);
+    var u = new Uint8Array(b);
+    return { ip: u[0] + "." + u[1] + "." + u[2] + "." + u[3], port: port };
+  }
+  if (family === 10) {           // AF_INET6, hanya bentuk IPv4-mapped (::ffff:a.b.c.d)
+    var port6 = (sa.add(2).readU8() << 8) | sa.add(3).readU8();
+    var u6 = new Uint8Array(sa.add(8).readByteArray(16));
+    if (u6[10] === 0xff && u6[11] === 0xff) {
+      return { ip: u6[12] + "." + u6[13] + "." + u6[14] + "." + u6[15], port: port6 };
+    }
+  }
+  return null;
+}
+
+try {
+  var gai = Module.findExportByName("libc.so", "getaddrinfo");
+  if (gai) {
+    Interceptor.attach(gai, {
+      onEnter: function (args) {
+        if (!args[0].isNull()) emit("dns", "libc.getaddrinfo", { host: clip(args[0].readCString()) });
+      }
+    });
+  }
+  var conn = Module.findExportByName("libc.so", "connect");
+  if (conn) {
+    Interceptor.attach(conn, {
+      onEnter: function (args) {
+        try {
+          var a = sockaddrToIp(args[1]);
+          if (a && a.ip.indexOf("127.") !== 0) emit("network", "libc.connect", { address: a.ip + ":" + a.port });
+        } catch (e) {}
+      }
+    });
+  }
+} catch (e) {}
