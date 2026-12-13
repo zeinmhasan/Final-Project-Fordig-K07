@@ -23,6 +23,7 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
@@ -388,18 +389,51 @@ def render_html(context: dict) -> str:
     return env.get_template("report.html.j2").render(**context)
 
 
+_WINDOWS_BROWSERS = (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                     r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+                     r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                     r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe")
+
+
+def _is_wsl() -> bool:
+    try:
+        return "microsoft" in Path("/proc/version").read_text(encoding="utf-8", errors="ignore").lower()
+    except OSError:
+        return False
+
+
 def _find_browser() -> str | None:
     for name in ("msedge", "chrome", "google-chrome", "chromium", "chromium-browser"):
         found = shutil.which(name)
         if found:
             return found
-    for p in (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-              r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-              r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-              r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"):
+    for p in _WINDOWS_BROWSERS:
         if os.path.isfile(p):
             return p
+    if _is_wsl():
+        # di WSL tidak ada browser Linux: pakai Edge/Chrome milik Windows lewat interop
+        for p in _WINDOWS_BROWSERS:
+            wsl_p = "/mnt/" + p[0].lower() + p[2:].replace("\\", "/")
+            if os.path.isfile(wsl_p):
+                return wsl_p
     return None
+
+
+def _wsl_to_windows(path: Path) -> str:
+    out = subprocess.run(["wslpath", "-w", str(path.resolve())], capture_output=True, text=True, check=True)
+    return out.stdout.strip()
+
+
+def _browser_args(browser: str, html_path: Path, pdf_path: Path) -> tuple[str, str]:
+    """(argumen --print-to-pdf, URI html). Browser Windows dari WSL butuh path gaya Windows."""
+    if browser.startswith("/mnt/") and browser.lower().endswith(".exe"):
+        w_html, w_pdf = _wsl_to_windows(html_path), _wsl_to_windows(pdf_path)
+        if w_html.startswith("\\\\"):                        # \\wsl.localhost\Distro\... -> file://wsl.localhost/...
+            uri = "file:" + quote(w_html.replace("\\", "/"), safe="/:")
+        else:                                               # C:\... -> file:///C:/...
+            uri = "file:///" + quote(w_html.replace("\\", "/"), safe="/:")
+        return w_pdf, uri
+    return str(pdf_path.resolve()), html_path.resolve().as_uri()
 
 
 def export_pdf(html_path: Path, pdf_path: Path, timeout: int = 90) -> str | None:
@@ -409,8 +443,12 @@ def export_pdf(html_path: Path, pdf_path: Path, timeout: int = 90) -> str | None
         return "Chrome/Edge tidak ditemukan, PDF dilewati (cetak report.html dari browser secara manual)"
     if pdf_path.exists():
         pdf_path.unlink()
+    try:
+        pdf_arg, uri = _browser_args(browser, html_path, pdf_path)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        return f"gagal menyiapkan path untuk browser: {exc}"
     cmd = [browser, "--headless=new", "--disable-gpu", "--no-first-run", "--no-pdf-header-footer",
-           f"--print-to-pdf={pdf_path.resolve()}", html_path.resolve().as_uri()]
+           f"--print-to-pdf={pdf_arg}", uri]
     try:
         subprocess.run(cmd, capture_output=True, timeout=timeout, check=False)
     except (subprocess.TimeoutExpired, OSError) as exc:

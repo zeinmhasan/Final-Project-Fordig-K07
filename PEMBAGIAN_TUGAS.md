@@ -469,6 +469,16 @@ Legenda status: ⬜ Belum mulai · 🟨 Dikerjakan · 🟦 Menunggu modul lain �
 
 <!-- ==== TULIS ENTRI BARU DI BAWAH GARIS INI ==== -->
 
+### [2026-12-13 17:20 WIB] zeinmhasan | Report: PDF otomatis saat jalan di WSL (Peran C)
+**Dikerjakan:**
+- `export_pdf` mendeteksi WSL dan memakai Edge/Chrome milik Windows (path dikonversi dengan `wslpath`), jadi `report.pdf` ikut dibuat walau WSL tidak punya browser
+**Hasil / Bukti:**
+- Case malware asli → `report.pdf` (1,2 MB) dibuat dari WSL dalam ~2 detik, tercatat di custody log; `pytest` lulus
+**Masalah / Blocker:**
+- Tidak ada
+**Next Step:**
+- Uji pipeline penuh di beberapa APK lain
+
 ### [2026-12-13 17:00 WIB] zeinmhasan | Modul 5 Report: data opsional dari Extract (Peran C)
 **Dikerjakan:**
 - Report membaca data opsional (§4.4.1): hasil uji isolasi (`isolation.json`), payload yang di-dump, info paket dari perangkat, label atribusi IOC

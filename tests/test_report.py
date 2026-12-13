@@ -143,3 +143,21 @@ def test_report_attribution_payload_and_device_package(tmp_path):
     assert "sampel mulai dijalankan" in html
     assert "Saat dijalankan, aplikasi mencoba menghubungi: panel-c2.xyz." in html
     assert 'id="device-package"' in html
+
+
+def test_browser_args_windows_browser_from_wsl(monkeypatch):
+    """Di WSL, Edge milik Windows butuh path & URI gaya Windows (UNC \\\\wsl.localhost\\...)."""
+    fake = {"/home/u/case/report.html": r"\\wsl.localhost\Ubuntu\home\u\case\report.html",
+            "/home/u/case/report.pdf": r"\\wsl.localhost\Ubuntu\home\u\case\report.pdf"}
+    monkeypatch.setattr(report_builder, "_wsl_to_windows", lambda p: fake[p.as_posix()])
+    pdf_arg, uri = report_builder._browser_args(
+        "/mnt/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+        Path("/home/u/case/report.html"), Path("/home/u/case/report.pdf"))
+    assert pdf_arg == r"\\wsl.localhost\Ubuntu\home\u\case\report.pdf"
+    assert uri == "file://wsl.localhost/Ubuntu/home/u/case/report.html"
+
+
+def test_browser_args_native_browser(tmp_path):
+    html, pdf = tmp_path / "report.html", tmp_path / "report.pdf"
+    pdf_arg, uri = report_builder._browser_args("/usr/bin/chromium", html, pdf)
+    assert pdf_arg == str(pdf.resolve()) and uri == html.resolve().as_uri()
