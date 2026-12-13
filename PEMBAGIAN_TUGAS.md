@@ -53,7 +53,7 @@ Slide mengasumsikan 5 orang (1 orang = 1 modul). Karena tim kita **3 orang**, 5 
 
 | Peran | Pemegang | Modul | Beban | Ringkasan |
 |---|---|---|---|---|
-| **A: Static & Detection** | `__________` | **1 Collect** + **4 Detect** | ●●●○ | Membedah APK tanpa menjalankannya, lalu mengubah semua temuan menjadi IOC & YARA rule |
+| **A: Static & Detection** | `wscregar` | **1 Collect** + **4 Detect** | ●●●○ | Membedah APK tanpa menjalankannya, lalu mengubah semua temuan menjadi IOC & YARA rule |
 | **B: Dynamic Sandbox** | `Cakgemblung` | **3 Extract** (+ lab isolasi) | ●●●● | Membangun lab terisolasi, menjalankan APK di emulator, merekam perilaku via Frida & fake server |
 | **C: Integrity, Report & Integrasi** | `zeinmhasan` | **2 Protect** + **5 Report** + `triage.py` | ●●●○ | Hash & custody log, laporan akhir, dan script yang menyambungkan semua modul |
 
