@@ -189,6 +189,18 @@ log_custody(case_dir, actor="static_scanner", action="static_scan", target="stat
 - `flows.har`: format HAR standar dari mitmproxy (`mitmdump --set hardump=flows.har`).
 - `dns.log`: JSONL `{"ts_utc": "...", "query": "evil.example", "answered_ip": "10.0.0.1"}`. Isinya diambil dari log fake DNS/INetSim.
 
+#### 4.4.1 Data opsional (tidak wajib; kalau ada, report menampilkannya)
+Report tetap jalan tanpa file/field di bawah. Kalau modul menghasilkannya, laporan jadi lebih kuat untuk demo:
+
+| File / field | Dari | Isi | Ditampilkan di report |
+|---|---|---|---|
+| `isolation.json` | Peran B | `{"selftest": {"pass": bool, "tests": [{"test", "expect", "pass", "detail"}]}, "sample_start_utc": "...", "packets_blocked_forward": n, "upstream_connections_blocked": n, "note": "..."}` | Bagian 6 Isolasi. **Satu tes gagal = status GAGAL**, walau log DNS/HTTP terlihat bersih. `sample_start_utc` jadi penanda di timeline |
+| `dynamic/worker.json` → `dropped[]` | Peran B | payload yang di-dump saat runtime: `{"file": "dropped/<sha256>.dex", "sha256", "md5", "size", "device_path", "hooks_line"}` | Bagian "Payload tersembunyi" |
+| `dynamic/device_package.json` | Peran B | `{"package", "requested_permissions": [...]}` dari parser Android (untuk APK yang manifest-nya sengaja dirusak) | Package & permission kalau `static.json` kosong |
+| `iocs[].attribution` | Peran A | `app` / `background` / `unattributed` | IOC `background` (trafik latar OS, bukan sampel) dipindah ke Lampiran F dan disembunyikan dari timeline |
+
+Evidence untuk file ini: `isolation.json`, `dynamic/dropped/<sha256>.dex`, `dynamic/device_package.json#requested_permissions[i]`.
+
 ### 4.5 `iocs.json` (Peran A, Modul 4)
 
 ```json
@@ -432,7 +444,7 @@ Urutan tahap pengerjaan. Waktunya fleksibel: tahap berikutnya boleh dimulai begi
 | 2 Protect | C | 🟨 Dikerjakan | 2026-12-11 | Intake, verifikasi hash, hash output, custody chain **sudah jalan & dites**. Sisa: uji dengan zip AES asli dari MalwareBazaar |
 | 3 Extract + Lab | B | ✅ Selesai (DoD terpenuhi) | 2026-12-13 | Lab isolasi, `hooks.js`, `dynamic_runner.py`, unit test, dan uji end-to-end di 4 APK (`DirectLeak1.zip`, `PrivateDataLeak1.apk`, `Reflection1.apk`, `fdroid_clean.apk`) semua lolos kontrak & isolasi PASS. Siap integrasi dengan Modul A |
 | 4 Detect | A | ⬜ Belum mulai (stub siap) | 2026-12-11 | Kembangkan dengan `tests/fixtures/` tanpa menunggu modul 3 |
-| 5 Report | C | 🟦 Menunggu modul lain | 2026-12-12 | HTML + PDF selesai & dites; menampilkan nama file bukti asli. Tinggal uji dengan output asli modul A & B |
+| 5 Report | C | 🟨 Dikerjakan | 2026-12-13 | Sudah dites dengan output asli (APK bersih + malware BankBot): uji isolasi, atribusi trafik, payload tersembunyi, permission dari perangkat (§4.4.1). Sisa: uji dengan output modul A tim |
 | `triage.py` | C | 🟨 Dikerjakan | 2026-12-12 | Urutan baru: verifikasi bukti sebelum report; flag `--no-pdf`. Sisa: integrasi modul asli |
 
 Legenda status: ⬜ Belum mulai · 🟨 Dikerjakan · 🟦 Menunggu modul lain · 🟥 Blocked · ✅ Selesai (DoD terpenuhi)
@@ -456,6 +468,30 @@ Legenda status: ⬜ Belum mulai · 🟨 Dikerjakan · 🟦 Menunggu modul lain �
 ```
 
 <!-- ==== TULIS ENTRI BARU DI BAWAH GARIS INI ==== -->
+
+### [2026-12-13 17:20 WIB] zeinmhasan | Report: PDF otomatis saat jalan di WSL (Peran C)
+**Dikerjakan:**
+- `export_pdf` mendeteksi WSL dan memakai Edge/Chrome milik Windows (path dikonversi dengan `wslpath`), jadi `report.pdf` ikut dibuat walau WSL tidak punya browser
+**Hasil / Bukti:**
+- Case malware asli → `report.pdf` (1,2 MB) dibuat dari WSL dalam ~2 detik, tercatat di custody log; `pytest` lulus
+**Masalah / Blocker:**
+- Tidak ada
+**Next Step:**
+- Uji pipeline penuh di beberapa APK lain
+
+### [2026-12-13 17:00 WIB] zeinmhasan | Modul 5 Report: data opsional dari Extract (Peran C)
+**Dikerjakan:**
+- Report membaca data opsional (§4.4.1): hasil uji isolasi (`isolation.json`), payload yang di-dump, info paket dari perangkat, label atribusi IOC
+- Status isolasi sekarang ikut uji isolasi: satu tes gagal = GAGAL, walau DNS/HTTP terlihat bersih
+- Trafik latar OS dipisah ke Lampiran F dan disembunyikan dari timeline; timeline diberi penanda "sampel mulai dijalankan"
+- Bukti duplikat dirapikan, hash panjang di tautan bukti dipersingkat, ringkasan permission konsisten dengan tabel
+**Hasil / Bukti:**
+- `pytest` → semua lulus (tes report baru untuk uji isolasi gagal, atribusi, payload, device package)
+- Dicoba ke case asli: APK bersih → 0 temuan tinggi, 203 kejadian latar disembunyikan; malware → timeline menunjukkan dekripsi payload in-memory, isolasi lulus
+**Masalah / Blocker:**
+- Tidak ada. Output Peran B tim (tanpa `isolation.json`) tetap tampil seperti sebelumnya
+**Next Step:**
+- Peran B: pertimbangkan menulis `isolation.json` (uji isolasi sebelum sampel jalan) supaya status isolasi di report punya bukti langsung
 
 ### [2026-12-13 13:55 WIB] Cakgemblung | Uji End-to-End 4 APK & Finalisasi Peran B (Modul 3)
 **Dikerjakan:**
