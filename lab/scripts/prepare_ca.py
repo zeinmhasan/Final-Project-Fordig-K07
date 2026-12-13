@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import struct
 import sys
 from pathlib import Path
@@ -19,7 +20,8 @@ def android_subject_hash_old(pem_bytes: bytes) -> str:
 
 def main() -> int:
     ca_path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path.home() / ".mitmproxy" / "mitmproxy-ca-cert.pem"
-    out_dir = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(r"D:\Android\frida")
+    out_dir = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(
+        os.environ.get("SANDBOX_LAB_DIR") or Path.home() / ".apk-sandbox")
     if not ca_path.is_file():
         print(f"CA not found: {ca_path}", file=sys.stderr)
         return 1
