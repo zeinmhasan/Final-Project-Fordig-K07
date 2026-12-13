@@ -1,0 +1,8 @@
+# Sampel untuk demo. Format: <label> <sha256> <keterangan>
+# Ini hanya HASH (aman di-commit). File malware diunduh ke ~/fp-lab/samples oleh `demo.sh prepare`.
+# Urutan = urutan demo yang disarankan.
+benign    6995b9a4242ea54141ac0a31a8b933a764c84d64e45d6082a33d7d808fdabedb  Binary Eye (F-Droid, aplikasi bersih: pembanding, harus 0 temuan high)
+bankbot   5a72b979cb36cd0bd816a63acae1af6de55ef8d2ffbd02906579203fa1942470  manifest dirusak (BadPack), payload tersembunyi
+cerberus  a52d2105d680d029f9cc5c9c77f639e47ae520e41ce7294bbad77b8f2931796a  C2 lewat IP, DEX dimuat dari JAR terenkripsi
+irata     794832fe01a089286e7ae6fce67604257b4d6f54b0ae93dc11eb172420edbb81  C2 lewat domain .shop (poll.php)
+smsspy    45ca3ab436c5eb0a572c3651760b15ea922dead9ebfef353aa0474798dda874e  tanpa classes.dex: hanya statis, token bot Telegram

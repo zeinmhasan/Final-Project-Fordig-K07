@@ -309,7 +309,9 @@ def build_context(case_dir: Path) -> dict:
     for d in worker.get("dropped") or []:
         if d.get("sha256") and d["sha256"] not in seen:
             seen.add(d["sha256"])
-            payloads.append({**d, "is_dex": str(d.get("magic", "")).startswith("6465780a"),
+            magic = str(d.get("magic", ""))
+            kind = "DEX" if magic.startswith("6465780a") else "JAR/ZIP" if magic.startswith("504b0304") else None
+            payloads.append({**d, "is_dex": kind == "DEX", "kind": kind,
                              "present": (case_dir / "dynamic" / d.get("file", "")).is_file()})
 
     all_iocs = sorted(_dedupe_evidence((iocs or {}).get("iocs", [])), key=lambda x: SEVERITY_ORDER.get(x.get("severity"), 9))
