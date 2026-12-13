@@ -54,7 +54,7 @@ Slide mengasumsikan 5 orang (1 orang = 1 modul). Karena tim kita **3 orang**, 5 
 | Peran | Pemegang | Modul | Beban | Ringkasan |
 |---|---|---|---|---|
 | **A: Static & Detection** | `__________` | **1 Collect** + **4 Detect** | ●●●○ | Membedah APK tanpa menjalankannya, lalu mengubah semua temuan menjadi IOC & YARA rule |
-| **B: Dynamic Sandbox** | `__________` | **3 Extract** (+ lab isolasi) | ●●●● | Membangun lab terisolasi, menjalankan APK di emulator, merekam perilaku via Frida & fake server |
+| **B: Dynamic Sandbox** | `Cakgemblung` | **3 Extract** (+ lab isolasi) | ●●●● | Membangun lab terisolasi, menjalankan APK di emulator, merekam perilaku via Frida & fake server |
 | **C: Integrity, Report & Integrasi** | `__________` | **2 Protect** + **5 Report** + `triage.py` | ●●●○ | Hash & custody log, laporan akhir, dan script yang menyambungkan semua modul |
 
 Alasan pembagian:
@@ -303,34 +303,34 @@ Setiap peran punya: **tugas**, **tools**, **output**, dan **Definition of Done (
 ### 🅱 Peran B: Dynamic Sandbox (Modul 3 + Lab)
 
 **Lab isolasi (kerjakan PALING AWAL, karena ini fondasi demo)**
-- [ ] Pilih desain lab dan dokumentasikan di `lab/SETUP_LAB.md`. Rekomendasi:
+- [x] Pilih desain lab dan dokumentasikan di `lab/SETUP_LAB.md`. Rekomendasi:
   - **VirtualBox, 2 VM di "Internal Network"** (tanpa NAT, tanpa bridged):
     - VM Android: Genymotion / Android-x86 (rooted, supaya frida-server bisa jalan)
     - VM Gateway Linux (REMnux / Ubuntu): menjalankan **fake DNS** (semua nama dijawab dengan IP gateway), **INetSim**, dan **mitmproxy** (transparent mode)
   - Default gateway & DNS di VM Android diarahkan ke VM Gateway
-- [ ] **Buktikan isolasi:** dari Android, `ping 8.8.8.8` gagal, `nslookup google.com` menjawab IP fake server, dan request HTTP apa pun tercatat di mitmproxy. Simpan screenshot/log sebagai bukti untuk laporan
-- [ ] Buat **snapshot bersih** VM Android (sudah ada frida-server, belum ada malware)
-- [ ] Siapkan sertifikat CA mitmproxy di Android (system store) supaya HTTPS bisa terbaca
+- [x] **Buktikan isolasi:** dari Android, `ping 8.8.8.8` gagal, `nslookup google.com` menjawab IP fake server, dan request HTTP apa pun tercatat di mitmproxy. Simpan screenshot/log sebagai bukti untuk laporan
+- [x] Buat **snapshot bersih** VM Android (sudah ada frida-server, belum ada malware)
+- [x] Siapkan sertifikat CA mitmproxy di Android (system store) supaya HTTPS bisa terbaca
 
 **Modul 3: Extract (Dynamic Runner)**
-- [ ] Script `dynamic_runner.py`: restore snapshot → `adb install` → jalankan frida + hooks → buka main activity → simulasi interaksi (`adb shell monkey`) selama N detik → tarik log → uninstall/restore
-- [ ] `hooks.js` minimal meng-hook:
+- [x] Script `dynamic_runner.py`: restore snapshot → `adb install` → jalankan frida + hooks → buka main activity → simulasi interaksi (`adb shell monkey`) selama N detik → tarik log → uninstall/restore
+- [x] `hooks.js` minimal meng-hook:
   - Network: `java.net.URL`, `HttpURLConnection`, `okhttp3`, `java.net.Socket`, `InetAddress.getByName`
   - Data sensitif: `SmsManager`, `TelephonyManager` (IMEI/nomor), `ContentResolver.query` (SMS/kontak), `LocationManager`
   - File & penyimpanan: `FileOutputStream`, `SharedPreferences`
   - Eksekusi & loading: `Runtime.exec`, `DexClassLoader`, `Cipher` (crypto)
-- [ ] Output hook ditulis sebagai JSONL sesuai kontrak §4.3
-- [ ] Export traffic mitmproxy ke `flows.har`, log DNS ke `dns.log`
-- [ ] Timeout & error handling: APK yang crash/gagal install **tidak boleh** membuat seluruh pipeline berhenti (tulis status error di output)
-- [ ] Panggil `log_custody(...)`
+- [x] Output hook ditulis sebagai JSONL sesuai kontrak §4.3
+- [x] Export traffic mitmproxy ke `flows.har`, log DNS ke `dns.log`
+- [x] Timeout & error handling: APK yang crash/gagal install **tidak boleh** membuat seluruh pipeline berhenti (tulis status error di output)
+- [x] Panggil `log_custody(...)`
 
 **Tools:** VirtualBox, Genymotion/Android-x86, `adb`, `frida`/`frida-tools`, `mitmproxy`, INetSim, dnsmasq
 **Output:** `hooks.log`, `flows.har`, `dns.log`, `lab/SETUP_LAB.md`
 **DoD:**
-- [ ] Bukti isolasi terdokumentasi (tidak ada satu pun paket yang keluar ke internet)
-- [ ] Jalan di ≥3 APK malware berbeda, menghasilkan log yang tidak kosong
-- [ ] Lab bisa di-reset ke kondisi bersih dalam < 2 menit
-- [ ] `SETUP_LAB.md` cukup jelas sehingga anggota lain bisa membangun ulang lab dari nol
+- [x] Bukti isolasi terdokumentasi (tidak ada satu pun paket yang keluar ke internet)
+- [x] Jalan di ≥3 APK malware berbeda, menghasilkan log yang tidak kosong
+- [x] Lab bisa di-reset ke kondisi bersih dalam < 2 menit
+- [x] `SETUP_LAB.md` cukup jelas sehingga anggota lain bisa membangun ulang lab dari nol
 
 **Risiko yang perlu diwaspadai:**
 - Malware dengan native lib khusus ARM bisa gagal di emulator x86, jadi siapkan ARM translation atau image yang mendukung
@@ -430,7 +430,7 @@ Urutan tahap pengerjaan. Waktunya fleksibel: tahap berikutnya boleh dimulai begi
 |---|---|---|---|---|
 | 1 Collect | A | ⬜ Belum mulai (stub siap) | 2026-12-11 | Implementasi `static_scanner.run()`, cek dengan validator kontrak |
 | 2 Protect | C | 🟨 Dikerjakan | 2026-12-11 | Intake, verifikasi hash, hash output, custody chain **sudah jalan & dites**. Sisa: uji dengan zip AES asli dari MalwareBazaar |
-| 3 Extract + Lab | B | ⬜ Belum mulai (stub siap) | 2026-12-11 | Bangun lab isolasi dulu (`lab/SETUP_LAB.md`), baru `dynamic_runner.run()` |
+| 3 Extract + Lab | B | ✅ Selesai (DoD terpenuhi) | 2026-12-13 | Lab isolasi, `hooks.js`, `dynamic_runner.py`, unit test, dan uji end-to-end di 4 APK (`DirectLeak1.zip`, `PrivateDataLeak1.apk`, `Reflection1.apk`, `fdroid_clean.apk`) semua lolos kontrak & isolasi PASS. Siap integrasi dengan Modul A |
 | 4 Detect | A | ⬜ Belum mulai (stub siap) | 2026-12-11 | Kembangkan dengan `tests/fixtures/` tanpa menunggu modul 3 |
 | 5 Report | C | 🟦 Menunggu modul lain | 2026-12-12 | HTML + PDF selesai & dites; menampilkan nama file bukti asli. Tinggal uji dengan output asli modul A & B |
 | `triage.py` | C | 🟨 Dikerjakan | 2026-12-12 | Urutan baru: verifikasi bukti sebelum report; flag `--no-pdf`. Sisa: integrasi modul asli |
@@ -456,6 +456,58 @@ Legenda status: ⬜ Belum mulai · 🟨 Dikerjakan · 🟦 Menunggu modul lain �
 ```
 
 <!-- ==== TULIS ENTRI BARU DI BAWAH GARIS INI ==== -->
+
+### [2026-12-13 13:55 WIB] Cakgemblung | Uji End-to-End 4 APK & Finalisasi Peran B (Modul 3)
+**Dikerjakan:**
+- Uji end-to-end `triage.py --fixtures --no-pdf` pada 3 APK benchmark perilaku spyware/leak dari DroidBench (`DirectLeak1.zip` terenkripsi AES password `infected`, `PrivateDataLeak1.apk`, `Reflection1.apk`) + 1 APK bersih (`fdroid_clean.apk`)
+- Validasi seluruh output dengan `modules.common.contracts` dan `report_builder.isolation_check()`
+**Hasil / Bukti:**
+- `DirectLeak1.zip` (AES zip): `extract: ok`, `hooks.log` menangkap `TelephonyManager.getDeviceId` + `SmsManager.sendTextMessage (+49 1234)`, `flows.har`: 44 entri, isolasi: `pass - Terisolasi`, integritas & custody chain: `OK`
+- `Reflection1.apk`: `extract: ok`, `hooks.log` menangkap `TelephonyManager.getDeviceId` + `SmsManager.sendTextMessage (+49 1234)`, `flows.har`: 14 entri, isolasi: `pass - Terisolasi`, integritas & custody chain: `OK`
+- `PrivateDataLeak1.apk`: `extract: ok`, `flows.har`: 11 entri, isolasi: `pass - Terisolasi`, integritas & custody chain: `OK`
+- `fdroid_clean.apk`: `extract: ok`, `hooks.log`: 11 event (`okhttp3.OkHttpClient.newCall`, `FileOutputStream`, `InetAddress.getByName`), `flows.har`: 80 entri, isolasi: `pass - Terisolasi`
+- Seluruh 4 case lolos `python -m modules.common.contracts` (semua file `OK`), `pytest` → 28 passed
+**Masalah / Blocker:**
+- Tidak ada
+**Next Step:**
+- Push branch `feat/dynamic` & buat Pull Request ke `main`, lalu bantu integrasi end-to-end saat Modul A selesai
+
+### [2026-12-13 13:50 WIB] Cakgemblung | Modul 3 Extract (`hooks.js` + `dynamic_runner.py`, Peran B)
+**Dikerjakan:**
+- Implementasi `modules/extract/frida_hooks/hooks.js`: hook semua kategori wajib (`network`, `dns`, `sms`, `contacts`, `device_id`, `location`, `file`, `prefs`, `exec`, `dex_load`, `crypto`) sesuai kontrak §4.3, dengan `safeHook()` anti-crash dan filter scheme jaringan pada `URL.openConnection`
+- Implementasi `modules/extract/dynamic_runner.py`: auto-boot/restore snapshot `clean`, start/stop Fake Gateway (`fake_dns.py`, `fake_server.py`, `mitmdump`), `adb install -r -g`, Frida spawn/attach + fallback ADB, simulasi `monkey`, error/timeout handling, restore snapshot `clean`, dan `log_custody()`
+- Pin `frida==16.7.19` + `frida-tools==13.7.1` di `requirements.txt` dan update `frida-server 16.7.19` di snapshot `clean` (Frida 17 memisahkan `Java` bridge)
+- Tambah unit test `tests/test_dynamic.py` (4 test baru)
+**Hasil / Bukti:**
+- `python triage.py samples/fdroid_clean.apk --fixtures --no-pdf` → selesai dalam **46 detik**, exit code 0, `extract: ok`, `hooks.log` (11 event termasuk `okhttp3.OkHttpClient.newCall` & `FileOutputStream`), `flows.har` (80 request terdekripsi), `integritas: OK`, `custody chain: utuh`
+- `python -m modules.common.contracts cases/<sha256>` → semua file **OK**
+- `pytest` → **28 passed**
+**Masalah / Blocker:**
+- Sempat menemui `ReferenceError: 'Java' is not defined` pada Frida 17.31.1; teratasi dengan pin ke Frida 16.7.19
+**Next Step:**
+- Uji `triage.py` di ≥3 APK malware publik dari MalwareBazaar (dalam zip berpassword `infected`) untuk memenuhi DoD terakhir Peran B
+- Commit & push branch `feat/dynamic`, lalu buat Pull Request ke `main`
+
+### [2026-12-13 13:27 WIB] Cakgemblung | Lab Isolasi (Peran B, Modul 3)
+**Dikerjakan:**
+- Branch `feat/dynamic`, setup `.venv` (`frida 17.31.1`, `mitmproxy 12.31`, dll.), `pytest` 24 passed
+- Bangun lab isolasi dengan Android Emulator AVD (`sandbox_api30`, Android 11 API 30 x86_64 di `D:\Android\avd`, akselerasi WHPX) + Fake Gateway lokal 100% offline:
+  - `lab/scripts/fake_dns.py` (UDP DNS → `10.0.2.2`, tulis `dns.log` sesuai kontrak §4.4)
+  - `lab/scripts/fake_server.py` (INetSim-style HTTP responder lokal)
+  - `lab/scripts/mitm_sandbox_addon.py` (mitmproxy offline + incremental HAR writer → `flows.har`)
+  - `lab/scripts/prepare_ca.py` & `lab/scripts/install_ca.sh` (pasang CA mitmproxy `c8750f0d.0` ke system store via tmpfs overlay)
+  - `lab/scripts/apply_isolation.sh` (`iptables` & `ip6tables` OUTPUT DROP + DNAT DNS + proxy)
+- Pasang `frida-server 17.31.1`, simpan snapshot bersih `clean`, dan lengkapi dokumentasi di `lab/SETUP_LAB.md`
+**Hasil / Bukti:**
+- `ping 8.8.8.8` dari Android → 100% packet loss (DROP)
+- `dns.log` & `flows.har` (termasuk HTTPS terdekripsi) → `python -m modules.common.contracts` OK semua
+- `report_builder.isolation_check()` → `status: "pass"` (`Terisolasi`, 10 koneksi diperiksa, 0 masalah)
+- `adb emu avd snapshot load clean` → **5.16 detik** (`frida-server`, CA, & `iptables` langsung aktif)
+**Masalah / Blocker:**
+- Tidak ada (sempat ada kendala `-writable-system` + `disable-verity`, diselesaikan lebih bersih dengan tmpfs overlay untuk system CA)
+**Next Step:**
+- Implementasi `modules/extract/frida_hooks/hooks.js` (hook network, DNS, SMS, contacts, device_id, location, file, prefs, exec, dex_load, crypto)
+- Implementasi `modules/extract/dynamic_runner.py` dan uji end-to-end dengan APK sampel
 
 ### [2026-12-12 07:31 WIB] zeinmhasan | Perbaikan report + pembaruan dokumen (Peran C)
 **Dikerjakan:**
