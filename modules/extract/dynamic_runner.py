@@ -129,9 +129,10 @@ def _lab_file(env: str, name: str) -> Path | None:
 
 
 def _find_mitmdump() -> str:
-    venv_dir = Path(sys.executable).resolve().parent
+    # .parent TANPA resolve(): python di venv Linux adalah symlink ke /usr/bin, resolve() kehilangan folder venv
     ext = ".exe" if os.name == "nt" else ""
-    return _find_tool("mitmdump", [venv_dir / f"mitmdump{ext}"])
+    dirs = [Path(sys.executable).parent, Path(sys.executable).resolve().parent]
+    return _find_tool("mitmdump", [d / f"mitmdump{ext}" for d in dirs])
 
 
 # ------------------------------------------------------------------ APK metadata

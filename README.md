@@ -39,6 +39,8 @@ python triage.py samples/app.apk --fixtures          # modul yang belum jadi dii
 
 Hasil ada di `cases/<sha256>/`. Ringkasan status tiap langkah ada di `triage_summary.json`.
 
+Untuk presentasi: lihat [DEMO.md](DEMO.md) (`bash lab/scripts/demo.sh check | prepare | run | open | list`).
+
 ## Alat bantu
 
 ```bash
