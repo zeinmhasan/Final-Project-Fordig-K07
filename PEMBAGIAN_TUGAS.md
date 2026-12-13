@@ -243,7 +243,7 @@ Setiap modul punya satu fungsi `run(...)` yang dipanggil `triage.py`. **Jangan u
 | Modul | Fungsi | Menulis |
 |---|---|---|
 | 1 Collect | `modules.collect.static_scanner.run(apk_path, case_dir) -> Path` | `static.json` |
-| 3 Extract | `modules.extract.dynamic_runner.run(apk_path, case_dir, static_path=None) -> list[Path]` | `hooks.log`, `flows.har`, `dns.log` |
+| 3 Extract | `modules.extract.dynamic_runner.run(apk_path, case_dir, static_path=None, duration_sec=None) -> list[Path]` | `hooks.log`, `flows.har`, `dns.log` (+ `isolation.json` opsional) |
 | 4 Detect | `modules.detect.indicator_builder.run(case_dir) -> Path` | `iocs.json` |
 | 4 Detect | `modules.detect.yara_gen.run(case_dir) -> Path` | `rules.yar` |
 | 5 Report | `modules.report.report_builder.run(case_dir, pdf=True) -> Path` | `report.html`, `report.pdf` |
@@ -442,7 +442,7 @@ Urutan tahap pengerjaan. Waktunya fleksibel: tahap berikutnya boleh dimulai begi
 |---|---|---|---|---|
 | 1 Collect | A | ⬜ Belum mulai (stub siap) | 2026-12-11 | Implementasi `static_scanner.run()`, cek dengan validator kontrak |
 | 2 Protect | C | 🟨 Dikerjakan | 2026-12-11 | Intake, verifikasi hash, hash output, custody chain **sudah jalan & dites**. Sisa: uji dengan zip AES asli dari MalwareBazaar |
-| 3 Extract + Lab | B | ✅ Selesai (DoD terpenuhi) | 2026-12-13 | Lab isolasi, `hooks.js`, `dynamic_runner.py`, unit test, dan uji end-to-end di 4 APK (`DirectLeak1.zip`, `PrivateDataLeak1.apk`, `Reflection1.apk`, `fdroid_clean.apk`) semua lolos kontrak & isolasi PASS. Siap integrasi dengan Modul A |
+| 3 Extract + Lab | B | ✅ Selesai (DoD terpenuhi) | 2026-12-13 | Dua backend (`SANDBOX_BACKEND=avd` untuk emulator di Windows, `wsl` untuk namespace WSL2), keduanya fail-closed dengan uji isolasi dari dalam sandbox sebelum sampel dipasang (`isolation.json`). Diuji: APK bersih (avd, cold boot tanpa snapshot) & malware Cerberus (wsl). Sisa: integrasi dengan Modul A |
 | 4 Detect | A | ⬜ Belum mulai (stub siap) | 2026-12-11 | Kembangkan dengan `tests/fixtures/` tanpa menunggu modul 3 |
 | 5 Report | C | 🟨 Dikerjakan | 2026-12-13 | Sudah dites dengan output asli (APK bersih + malware BankBot): uji isolasi, atribusi trafik, payload tersembunyi, permission dari perangkat (§4.4.1). Sisa: uji dengan output modul A tim |
 | `triage.py` | C | 🟨 Dikerjakan | 2026-12-12 | Urutan baru: verifikasi bukti sebelum report; flag `--no-pdf`. Sisa: integrasi modul asli |
@@ -468,6 +468,26 @@ Legenda status: ⬜ Belum mulai · 🟨 Dikerjakan · 🟦 Menunggu modul lain �
 ```
 
 <!-- ==== TULIS ENTRI BARU DI BAWAH GARIS INI ==== -->
+
+### [2026-12-13 20:00 WIB] zeinmhasan | Modul 3 Extract: perbaikan isolasi & backend WSL (Peran B)
+**Dikerjakan:**
+- Backend dipilih lewat `SANDBOX_BACKEND` (`auto`/`avd`/`wsl`); kode emulator yang ada tetap jadi backend `avd`
+- `avd`: isolasi, CA, dan frida-server dipasang ulang setiap analisis (tidak lagi bergantung snapshot; cold boot tetap terisolasi), lalu **uji isolasi 8 tes dari dalam emulator** sebelum sampel dipasang. Gagal = sampel tidak dijalankan
+- mitmproxy fail-closed: `server_connect` selalu ditolak (juga saat addon error / TCP mentah lewat CONNECT), dicatat `upstream_blocked`; Fake Gateway dicek benar-benar menjawab sebelum dipakai
+- TCP 80/443 dari app yang mengabaikan proxy (mis. C2 ber-IP) dialihkan ke sinkhole (mitmproxy reverse :8082), bukan sekadar dibuang
+- Status isolasi tidak lagi melingkar: `isolation.json` berisi hasil tes nyata (ping, TCP ke IP publik, DNS, HTTP) + cek ulang firewall setelah sampel jalan; trafik uji isolasi dipisah ke `dynamic/selftest_*`
+- Tanpa path khusus satu laptop (`D:\Android`): SDK/AVD/frida/CA dibaca dari env atau lokasi standar
+- Sampel gagal install = error jujur (bukan laporan kosong); manifest rusak (BadPack) → package dibaca dari perangkat; sampel di-uninstall setelah run
+- `hooks.js`: tambah `InMemoryDexClassLoader`/`DexFile` (dump payload), bypass certificate pinning, hook native `getaddrinfo`/`connect`, reflection
+- Backend `wsl` (`wsl_runner.py`, `sandbox_worker.py`, `lab_up.sh`/`lab_down.sh`, `setup_wsl.sh`): emulator di network namespace tanpa rute ke internet, INetSim, `sandbox.pcap`
+**Hasil / Bukti:**
+- `avd`, APK bersih Binary Eye, cold boot tanpa snapshot: uji isolasi 8/8 lulus, cek ulang lulus, 76 hook, 18 request HTTP semua dijawab `10.0.2.2`. Saat probe proxy sengaja salah, sampel benar-benar tidak dipasang
+- `wsl`, malware Cerberus: uji isolasi 7/7, 409 hook, C2 `217.8.117.30` terekam di `flows.har`, payload JAR di-dump, semua trafik dijawab `10.66.0.1`, integritas & custody OK
+- `pytest` → semua lulus (tes baru: pemilihan backend, selftest lulus/gagal, mitmproxy menolak upstream, port bentrok → error)
+**Masalah / Blocker:**
+- `avd` mengandalkan firewall di dalam emulator; untuk malware asli/demo disarankan `wsl` (isolasi di host)
+**Next Step:**
+- Integrasi dengan Modul A begitu `static.json` tersedia
 
 ### [2026-12-13 17:20 WIB] zeinmhasan | Report: PDF otomatis saat jalan di WSL (Peran C)
 **Dikerjakan:**
