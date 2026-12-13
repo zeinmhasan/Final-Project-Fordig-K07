@@ -40,7 +40,7 @@
   .st-fail, .st-error { color: var(--high); background: var(--high-bg); }
   .st-fixture, .st-not_implemented { color: var(--med); background: var(--med-bg); }
   .st-skipped, .st-na { color: var(--na); background: var(--na-bg); }
-  .src { font-size: 11px; color: var(--muted); font-family: var(--mono); }
+  .src { font-size: 11px; color: var(--muted); font-family: var(--mono); word-break: break-all; }
   .ev a { font-family: var(--mono); font-size: 12px; margin-right: 8px; white-space: nowrap; }
   .notice { border: 1px solid var(--med); background: var(--med-bg); padding: 12px 16px; border-radius: 6px; margin-bottom: 24px; }
   .notice.bad { border-color: var(--high); background: var(--high-bg); }
@@ -54,6 +54,11 @@
   pre { background: var(--bg-soft); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px;
         font: 12px/1.5 var(--mono); white-space: pre-wrap; word-break: break-all; margin: 8px 0; }
   .empty { color: var(--muted); font-style: italic; }
+  .attr-app { color: var(--high); background: var(--high-bg); }
+  .attr-unattributed { color: var(--med); background: var(--med-bg); }
+  .attr-background { color: var(--na); background: var(--na-bg); }
+  tr.mark td { background: #eef4ff; font-weight: 600; }
+  .note { font-size: 12.5px; color: var(--muted); margin: 6px 0 10px; }
   .muted { color: var(--muted); }
   footer { margin-top: 48px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
   @media print {
@@ -112,7 +117,10 @@
 <h2><span class="num">2</span>Identitas Sampel</h2>
 <table class="kv">
   <tr><th>Nama file</th><td>{{ sample.file_name }}</td></tr>
-  <tr><th>Package</th><td><code>{{ sample.package }}</code></td></tr>
+  <tr><th>Package</th><td><code>{{ sample.package }}</code>
+    {% if sample.package_from_device %}<div class="note">Dibaca dari parser Android di emulator: manifest APK
+    sengaja dirusak sehingga tool statis tidak bisa membacanya (teknik anti-analisis).
+    <a href="#device-package">detail</a></div>{% endif %}</td></tr>
   {% if sample.version %}<tr><th>Versi</th><td>{{ sample.version }}</td></tr>{% endif %}
   {% if sample.sdk %}<tr><th>SDK (min – target)</th><td>{{ sample.sdk }}</td></tr>{% endif %}
   <tr><th>SHA-256</th><td><code>{{ sample.sha256 }}</code></td></tr>
@@ -125,12 +133,14 @@
 
 <!-- ================================================================ 3 -->
 <h2><span class="num">3</span>Permission</h2>
-{% if static %}
+{% if perm_from_device %}<p class="note">Sumber: <code>dynamic/device_package.json</code> (parser Android), karena
+manifest tidak terbaca oleh analisis statis.</p>{% endif %}
+{% if static or perm_from_device %}
   {% if dangerous_permissions %}
   <table>
     <tr><th>Permission berbahaya</th><th class="nowrap">Bukti</th></tr>
     {% for p in dangerous_permissions %}
-    <tr><td><code>{{ p.name }}</code></td><td class="ev"><a href="#static">static.json</a></td></tr>
+    <tr><td><code>{{ p.name }}</code></td><td class="ev">{% if perm_from_device %}<a href="#device-package">device_package.json</a>{% else %}<a href="#static">static.json</a>{% endif %}</td></tr>
     {% endfor %}
   </table>
   {% else %}<p class="empty">Tidak ada permission berbahaya.</p>{% endif %}
@@ -144,40 +154,71 @@
 <h3>Perilaku yang teramati</h3>
 {% if behaviours %}
 <table>
-  <tr><th>Perilaku</th><th>Risiko</th><th>Bukti</th></tr>
+  <tr><th style="width:34%">Perilaku</th><th>Risiko</th><th>Bukti</th></tr>
   {% for b in behaviours %}
   <tr>
     <td>{{ b.name }}</td>
     <td><span class="badge sev-{{ b.severity }}">{{ b.severity }}</span></td>
-    <td class="ev">{% for ev in b.evidence %}{% set h = ev | evhref %}{% if h %}<a href="{{ h }}">{{ ev }}</a>{% else %}<span class="src">{{ ev }}</span>{% endif %} {% endfor %}</td>
+    <td class="ev">{% for ev in b.evidence %}{% set h = ev | evhref %}{% if h %}<a href="{{ h }}" title="{{ ev }}">{{ ev | evlabel }}</a>{% else %}<span class="src" title="{{ ev }}">{{ ev | evlabel }}</span>{% endif %} {% endfor %}</td>
   </tr>
   {% endfor %}
 </table>
 {% else %}<p class="empty">Tidak ada data perilaku (iocs.json tidak tersedia atau kosong).</p>{% endif %}
 
 <h3>Indicators of Compromise (IOC)</h3>
+{% if background_iocs %}<p class="note">{{ background_iocs | length }} IOC jaringan berlabel <span class="badge attr-background">background</span>
+(trafik latar OS/Google, bukan dari sampel) tidak ditampilkan di sini; lihat <a href="#background">Lampiran F</a>.</p>{% endif %}
 {% if iocs %}
 <table>
-  <tr><th>Tipe</th><th>Nilai</th><th>Risiko</th><th>Sumber</th><th>Alasan &amp; bukti</th></tr>
+  <tr><th>Tipe</th><th style="width:32%">Nilai</th><th>Risiko</th><th>Sumber</th><th>Alasan &amp; bukti</th></tr>
   {% for i in iocs %}
   <tr>
     <td class="nowrap">{{ i.type }}</td>
     <td><code>{{ i.value }}</code></td>
     <td><span class="badge sev-{{ i.severity }}">{{ i.severity }}</span></td>
-    <td class="nowrap">{{ i.source | join(" + ") }}</td>
-    <td>{{ i.reason }}<div class="ev">{% for ev in i.evidence %}{% set h = ev | evhref %}{% if h %}<a href="{{ h }}">{{ ev }}</a>{% else %}<span class="src">{{ ev }}</span>{% endif %} {% endfor %}</div></td>
+    <td class="nowrap">{{ i.source | join(" + ") }}{% if i.attribution %}<br><span class="badge attr-{{ i.attribution }}">{{ i.attribution }}</span>{% endif %}</td>
+    <td>{{ i.reason }}<div class="ev">{% for ev in i.evidence %}{% set h = ev | evhref %}{% if h %}<a href="{{ h }}" title="{{ ev }}">{{ ev | evlabel }}</a>{% else %}<span class="src" title="{{ ev }}">{{ ev | evlabel }}</span>{% endif %} {% endfor %}</div></td>
   </tr>
   {% endfor %}
 </table>
 {% else %}<p class="empty">Tidak ada IOC.</p>{% endif %}
+{% if iocs | selectattr("attribution") | list %}
+<p class="note">Atribusi: <span class="badge attr-app">app</span> terbukti dari proses sampel (hook Frida / payload /
+tertanam di APK) · <span class="badge attr-unattributed">unattributed</span> baru muncul setelah sampel dijalankan,
+tidak ada di baseline OS · <span class="badge attr-background">background</span> trafik latar OS.</p>
+{% endif %}
+
+{% if payloads %}
+<h3 id="payload">Payload tersembunyi yang di-dump saat runtime</h3>
+<p class="note">Kode yang didekripsi dan dimuat sampel di memori/disk saat berjalan. Disalin oleh hook Frida
+sebelum sampel sempat menghapusnya, lalu di-hash dan dicatat di custody log.</p>
+<table>
+  <tr><th>File</th><th>Hash</th><th>Ukuran</th><th>Asal</th></tr>
+  {% for p in payloads %}
+  <tr>
+    <td class="nowrap"><code title="dynamic/{{ p.file }}">{{ ("dynamic/" ~ p.file) | evlabel }}</code>{% if p.is_dex %} <span class="badge st-na">DEX</span>{% endif %}
+        {% if not p.present %} <span class="badge st-fail">file hilang</span>{% endif %}</td>
+    <td><span class="src">sha256 {{ p.sha256 }}<br>md5 {{ p.md5 }}</span></td>
+    <td class="nowrap">{{ "{:,}".format(p.size or 0) }} byte</td>
+    <td><span class="src">{{ p.device_path }}</span><div class="ev"><a href="#hooks-{{ p.hooks_line }}">hooks.log:{{ p.hooks_line }}</a></div></td>
+  </tr>
+  {% endfor %}
+</table>
+{% if payload_iocs %}
+<p>IOC yang ditemukan di dalam payload ({{ payload_iocs | length }}):
+{% for i in payload_iocs %}<code>{{ i.value }}</code> <span class="badge sev-{{ i.severity }}">{{ i.severity }}</span>{{ " · " if not loop.last }}{% endfor %}</p>
+{% endif %}
+{% endif %}
 
 <!-- ================================================================ 5 -->
 <h2><span class="num">5</span>Timeline (UTC)</h2>
+{% if hidden_background_events %}<p class="note">{{ hidden_background_events }} kejadian DNS/HTTP dari trafik latar OS
+disembunyikan dari timeline ini; datanya tetap lengkap di Lampiran B dan C.</p>{% endif %}
 {% if timeline %}
 <table>
   <tr><th class="nowrap">Waktu (UTC)</th><th>Sumber</th><th>Jenis</th><th>Kejadian</th></tr>
   {% for ev in timeline %}
-  <tr>
+  <tr{% if ev.mark %} class="mark"{% endif %}>
     <td class="nowrap mono">{{ ev.ts }}</td>
     <td class="src">{{ ev.source }}</td>
     <td class="nowrap">{{ ev.kind }}</td>
@@ -188,7 +229,7 @@
 {% else %}<p class="empty">Tidak ada kejadian.</p>{% endif %}
 
 <!-- ================================================================ 6 -->
-<h2><span class="num">6</span>Isolasi Jaringan</h2>
+<h2 id="isolation"><span class="num">6</span>Isolasi Jaringan</h2>
 <p><span class="badge st-{{ isolation.status }}">{{ isolation.label }}</span> {{ isolation.reason }}
   {% if isolation.checked %}<span class="muted">({{ isolation.checked }} koneksi diperiksa)</span>{% endif %}</p>
 {% if isolation.problems %}
@@ -199,7 +240,28 @@
   {% endfor %}
 </table>
 {% endif %}
-<p class="muted">Dinilai otomatis: setiap jawaban DNS dan alamat server HTTP harus berupa IP internal (jaringan sandbox).</p>
+{% if isolation.selftest %}
+<h3>Uji isolasi sebelum sampel dijalankan</h3>
+<table>
+  <tr><th>Tes (dari dalam sandbox)</th><th>Harus</th><th>Hasil</th><th>Detail</th></tr>
+  {% for t in isolation.selftest %}
+  <tr><td>{{ t.test }}</td><td>{{ t.expect }}</td>
+      <td><span class="badge {{ 'st-pass' if t.pass else 'st-fail' }}">{{ 'lulus' if t.pass else 'GAGAL' }}</span></td>
+      <td><span class="src">{{ t.detail | truncate(160) }}</span></td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+{% if lab %}
+<table class="kv">
+  {% if lab.packets_blocked_forward is defined %}<tr><th>Paket ke luar di-DROP</th><td>{{ lab.packets_blocked_forward }}</td></tr>{% endif %}
+  {% if lab.upstream_connections_blocked is defined %}<tr><th>Koneksi upstream proxy diblokir</th><td>{{ lab.upstream_connections_blocked }}</td></tr>{% endif %}
+  {% if lab.sample_start_utc %}<tr><th>Sampel mulai dijalankan</th><td class="mono">{{ lab.sample_start_utc }}</td></tr>{% endif %}
+  {% if lab.background_packages_removed %}<tr><th>Aplikasi latar dinonaktifkan</th><td><span class="src">{{ lab.background_packages_removed }}</span></td></tr>{% endif %}
+  {% if lab.note %}<tr><th>Catatan lab</th><td>{{ lab.note }}</td></tr>{% endif %}
+</table>
+{% endif %}
+<p class="muted">Dinilai otomatis: {% if isolation.selftest %}seluruh uji isolasi harus lulus, dan {% endif %}setiap jawaban DNS
+dan alamat server HTTP harus berupa IP internal (jaringan sandbox).</p>
 
 <!-- ================================================================ 7 -->
 <h2><span class="num">7</span>Integritas &amp; Chain of Custody</h2>
@@ -256,7 +318,7 @@
   <tr><th>Baris</th><th class="nowrap">Waktu (UTC)</th><th>Query</th><th>Dijawab</th></tr>
   {% for n, d in dns %}
   <tr id="dns-{{ n }}"><td class="src">{{ n }}</td><td class="nowrap mono">{{ d.ts_utc }}</td>
-      <td><code>{{ d.query }}</code></td><td><code>{{ d.answered_ip }}</code></td></tr>
+      <td><code>{{ d.query }}</code></td><td>{% if d.answered_ip %}<code>{{ d.answered_ip }}</code>{% else %}<span class="muted">tanpa jawaban{% if d.qtype %} ({{ d.qtype }}){% endif %}</span>{% endif %}</td></tr>
   {% endfor %}
 </table>
 {% else %}<p class="empty">Tidak ada.</p>{% endif %}
@@ -318,6 +380,29 @@
   <p>{% for l in static.native_libs %}<code>{{ l }}</code>{{ "<br>" | safe if not loop.last }}{% endfor %}</p>
   {% endif %}
 {% else %}<p class="empty">Tidak ada.</p>{% endif %}
+
+{% if background_iocs %}
+<h2 id="background"><span class="num">F</span>Lampiran: Trafik Latar OS (bukan dari sampel)</h2>
+<p class="note">Dihubungi saat analisis, tetapi sudah muncul di baseline sebelum sampel dijalankan atau merupakan
+domain layanan OS/Google, dan tidak terbukti berasal dari proses sampel.</p>
+<table>
+  <tr><th>Tipe</th><th>Nilai</th><th>Bukti</th></tr>
+  {% for i in background_iocs %}
+  <tr><td class="nowrap">{{ i.type }}</td><td><code>{{ i.value | truncate(140) }}</code></td>
+      <td class="ev">{% for ev in i.evidence[:4] %}{% set h = ev | evhref %}{% if h %}<a href="{{ h }}" title="{{ ev }}">{{ ev | evlabel }}</a>{% else %}<span class="src" title="{{ ev }}">{{ ev | evlabel }}</span>{% endif %} {% endfor %}{% if i.evidence | length > 4 %}<span class="src">+{{ i.evidence | length - 4 }}</span>{% endif %}</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+
+{% if device_pkg %}
+<h2 id="device-package"><span class="num">G</span>Lampiran: Info Paket dari Perangkat</h2>
+<p class="note">{{ device_pkg.source or "dumpsys package" }} · <code>dynamic/device_package.json</code></p>
+<table class="kv">
+  <tr><th>Package</th><td><code>{{ device_pkg.package }}</code></td></tr>
+  <tr><th>Permission diminta</th><td>{% for p in device_pkg.requested_permissions or [] %}<code>{{ p }}</code>{{ "<br>" | safe if not loop.last }}{% endfor %}</td></tr>
+  {% if device_pkg.granted_permissions %}<tr><th>Diberikan</th><td><span class="src">{{ device_pkg.granted_permissions | join(", ") }}</span></td></tr>{% endif %}
+</table>
+{% endif %}
 </div>
 
 <footer>

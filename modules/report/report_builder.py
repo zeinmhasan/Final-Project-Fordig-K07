@@ -2,6 +2,8 @@
 
 Input : semua file di case_dir (static.json, hooks.log, dns.log, flows.har, iocs.json,
         rules.yar, custody.jsonl) + triage_summary.json. File yang tidak ada dilewati.
+        Opsional (kalau modul Extract menghasilkannya): isolation.json (uji isolasi),
+        dynamic/worker.json (payload yang di-dump), dynamic/device_package.json.
 Output: report.html (+ report.pdf kalau Chrome/Edge tersedia)
 
 Setiap temuan di laporan punya tautan ke bukti mentahnya (baris hooks.log, entri
@@ -80,7 +82,22 @@ _EV_PATTERNS = [
     (re.compile(r"^static\.json"), lambda m: "#static"),
     (re.compile(r"^custody\.jsonl"), lambda m: "#custody"),
     (re.compile(r"^rules\.yar"), lambda m: "#yara"),
+    (re.compile(r"^isolation\.json"), lambda m: "#isolation"),
+    (re.compile(r"^dynamic/dropped/"), lambda m: "#payload"),
+    (re.compile(r"^dynamic/device_package\.json"), lambda m: "#device-package"),
 ]
+
+
+_LONG_HEX = re.compile(r"[0-9a-f]{32,}")
+
+
+def evidence_label(ref: str) -> str:
+    """Teks tautan bukti yang ringkas: hash panjang dipotong (tautan & nilai asli tetap utuh)."""
+    return _LONG_HEX.sub(lambda m: m.group()[:10] + "…", ref)
+
+
+def _dedupe_evidence(items: list[dict]) -> list[dict]:
+    return [{**x, "evidence": list(dict.fromkeys(x.get("evidence") or []))} for x in items]
 
 
 def evidence_href(ref: str) -> str | None:
@@ -102,9 +119,24 @@ def _is_internal(ip: str | None) -> bool | None:
     return addr.is_private or addr.is_loopback or addr.is_link_local
 
 
-def isolation_check(dns: list[tuple[int, dict]], har_entries: list[dict], dynamic_status: str | None) -> dict:
-    """Nilai apakah semua koneksi dijawab sandbox (IP internal) dan tidak ada yang keluar."""
+def isolation_check(dns: list[tuple[int, dict]], har_entries: list[dict], dynamic_status: str | None,
+                    lab: dict | None = None) -> dict:
+    """Nilai apakah semua koneksi dijawab sandbox (IP internal) dan tidak ada yang keluar.
+
+    `lab` = isolation.json (opsional). Kalau ada, hasil uji isolasi dari dalam sandbox ikut
+    menentukan: satu tes gagal = GAGAL, walaupun log DNS/HTTP terlihat bersih."""
+    selftest = (lab or {}).get("selftest") or {}
+    tests = selftest.get("tests") or []
+    failed = [t for t in tests if not t.get("pass")]
+    if failed:
+        return {"status": "fail", "label": "GAGAL", "checked": len(dns) + len(har_entries), "selftest": tests,
+                "problems": [{"ref": "isolation.json", "text": f"uji isolasi gagal: {t.get('test')} "
+                                                               f"(harus {t.get('expect')})"} for t in failed],
+                "reason": "uji isolasi sebelum analisis tidak lulus"}
     if not dns and not har_entries:
+        if tests:
+            return {"status": "pass", "label": "Terisolasi", "checked": 0, "problems": [], "selftest": tests,
+                    "reason": f"uji isolasi lulus ({len(tests)} tes); sampel tidak membuat koneksi jaringan"}
         reason = "analisis dinamis tidak dijalankan" if dynamic_status in (None, "skipped", "not_implemented", "error") \
             else "tidak ada aktivitas jaringan yang tercatat"
         return {"status": "na", "label": "Tidak dinilai", "reason": reason, "problems": [], "checked": 0}
@@ -122,14 +154,52 @@ def isolation_check(dns: list[tuple[int, dict]], har_entries: list[dict], dynami
             problems.append({"ref": f"flows.har#log.entries[{i}]",
                              "text": f"{e.get('request', {}).get('url')} terhubung ke IP publik {ip}"})
     if problems:
-        return {"status": "fail", "label": "GAGAL", "checked": checked, "problems": problems,
+        return {"status": "fail", "label": "GAGAL", "checked": checked, "problems": problems, "selftest": tests,
                 "reason": "ada koneksi yang dijawab alamat di luar sandbox"}
-    return {"status": "pass", "label": "Terisolasi", "checked": checked, "problems": [],
-            "reason": "semua query DNS & request HTTP dijawab server palsu di jaringan internal"}
+    reason = "semua query DNS & request HTTP dijawab server palsu di jaringan internal"
+    if tests:
+        reason = f"uji isolasi lulus ({len(tests)} tes) dan " + reason
+    return {"status": "pass", "label": "Terisolasi", "checked": checked, "problems": [], "selftest": tests,
+            "reason": reason}
 
 
-def build_timeline(custody: list[dict], hooks, dns, har_entries) -> list[dict]:
-    events = []
+def _host(value: str | None) -> str:
+    m = re.match(r"(?i)^[a-z]+://(?:[^@/]*@)?(\[[^\]]+\]|[^:/?#]+)", value or "")
+    return (m.group(1) if m else (value or "")).lower().strip("[]")
+
+
+def attribution_index(iocs: list[dict]) -> dict[str, str]:
+    """host/url -> label atribusi (app | background | unattributed) dari iocs.json."""
+    idx: dict[str, str] = {}
+    for i in iocs:
+        if i.get("attribution") and i.get("type") in ("domain", "url", "ip"):
+            idx[i["value"].lower()] = i["attribution"]
+    return idx
+
+
+def _is_background(idx: dict[str, str], *keys: str | None) -> bool:
+    """True kalau trafik ini bukan dari sampel. Kalau iocs.json memuat atribusi, host yang tidak berlabel
+    app/unattributed (termasuk noise OS yang sudah dibuang Detect) dianggap latar. Tanpa data atribusi,
+    tidak ada yang disembunyikan."""
+    if not idx:
+        return False
+    labels = [idx.get(k.lower()) for k in keys if k]
+    if any(lab in ("app", "unattributed") for lab in labels):
+        return False
+    return True
+
+
+def build_timeline(custody: list[dict], hooks, dns, har_entries, attr: dict[str, str] | None = None,
+                   sample_start: str | None = None) -> tuple[list[dict], int]:
+    """Kembalikan (kejadian, jumlah_kejadian_latar_yang_disembunyikan).
+    Trafik yang di iocs.json berlabel `background` (trafik OS, bukan sampel) tidak dimasukkan
+    ke timeline utama supaya perilaku sampel tidak tenggelam; datanya tetap utuh di lampiran."""
+    attr = attr or {}
+    events, hidden = [], 0
+    if sample_start:
+        events.append({"dt": _parse_ts(sample_start), "source": "sandbox", "kind": "start",
+                       "text": "sampel mulai dijalankan (trafik sebelum titik ini = baseline OS)", "href": "#isolation",
+                       "mark": True})
     for i, c in enumerate(custody):
         events.append({"dt": _parse_ts(c.get("ts_utc")), "source": "custody", "kind": c.get("action", ""),
                        "text": f"{c.get('actor')}: {c.get('note') or c.get('target') or ''}", "href": "#custody"})
@@ -139,24 +209,32 @@ def build_timeline(custody: list[dict], hooks, dns, har_entries) -> list[dict]:
         events.append({"dt": _parse_ts(h.get("ts_utc")), "source": "hook", "kind": h.get("category", "?"),
                        "text": f"{h.get('api', '?')}({detail})", "href": f"#hooks-{n}"})
     for n, d in dns:
-        events.append({"dt": _parse_ts(d.get("ts_utc")), "source": "dns", "kind": "dns",
-                       "text": f"{d.get('query')} → {d.get('answered_ip')}", "href": f"#dns-{n}"})
+        if _is_background(attr, d.get("query")):
+            hidden += 1
+            continue
+        events.append({"dt": _parse_ts(d.get("ts_utc")), "source": "dns", "kind": d.get("qtype") or "dns",
+                       "text": f"{d.get('query')} → {d.get('answered_ip') or '(tanpa jawaban)'}", "href": f"#dns-{n}"})
     for i, e in enumerate(har_entries):
         req = e.get("request", {})
+        if _is_background(attr, req.get("url"), _host(req.get("url"))):
+            hidden += 1
+            continue
         events.append({"dt": _parse_ts(e.get("startedDateTime")), "source": "http", "kind": req.get("method", "?"),
                        "text": f"{req.get('url')} → {e.get('response', {}).get('status', '?')}", "href": f"#har-{i}"})
     epoch = datetime.min.replace(tzinfo=timezone.utc)
     events.sort(key=lambda ev: ev["dt"] or epoch)
     for ev in events:
         ev["ts"] = _fmt_ts(ev["dt"])
-    return events
+    return events, hidden
 
 
-def _executive_summary(static, iocs, isolation) -> list[str]:
+def _executive_summary(static, iocs, isolation, payloads=None, device_pkg=None, dangerous_perms=None) -> list[str]:
     lines = []
     pkg = (static or {}).get("package") or (iocs or {}).get("sample", {}).get("package")
     if static:
-        dangerous = [p["name"].split(".")[-1] for p in static.get("permissions", []) if p.get("dangerous")]
+        if dangerous_perms is None:
+            dangerous_perms = [p for p in static.get("permissions", []) if p.get("dangerous")]
+        dangerous = [p["name"].split(".")[-1] for p in dangerous_perms]
         if dangerous:
             lines.append(f"Aplikasi {pkg or '(tanpa nama paket)'} meminta {len(dangerous)} permission berbahaya: "
                          f"{', '.join(dangerous)}.")
@@ -167,9 +245,24 @@ def _executive_summary(static, iocs, isolation) -> list[str]:
         if high:
             lines.append("Perilaku berisiko tinggi: " + "; ".join(high) + ".")
         dests = [i["value"] for i in iocs.get("iocs", []) if i.get("type") in ("domain", "ip")
-                 and "dynamic" in i.get("source", [])]
+                 and "dynamic" in i.get("source", []) and i.get("attribution") != "background"
+                 and any(e.startswith(("dns.log", "flows.har", "hooks.log")) for e in i.get("evidence", []))]
         if dests:
             lines.append("Saat dijalankan, aplikasi mencoba menghubungi: " + ", ".join(dests) + ".")
+        bg = sum(1 for i in iocs.get("iocs", []) if i.get("attribution") == "background")
+        if bg:
+            lines.append(f"{bg} indikator jaringan lain berasal dari trafik latar OS/Google Play Services "
+                         f"(bukan dari sampel) dan dipisahkan ke Lampiran F.")
+    if payloads:
+        hidden = [i["value"] for i in (iocs or {}).get("iocs", []) if i.get("type") in ("domain", "url", "ip")
+                  and i.get("evidence") and all(e.startswith("dynamic/dropped/") for e in i["evidence"])
+                  and i.get("severity") == "high"]
+        line = (f"Sampel mendekripsi dan memuat {len(payloads)} payload tersembunyi saat runtime "
+                f"(berhasil di-dump, lihat bagian Payload).")
+        if hidden:
+            line += " Isinya menyebut alamat yang tidak terlihat oleh analisis statis: " + ", ".join(hidden[:8]) + \
+                    (" …" if len(hidden) > 8 else "") + "."
+        lines.append(line)
     if isolation["status"] == "pass":
         lines.append(f"Seluruh {isolation['checked']} koneksi tertahan di sandbox; tidak ada yang mencapai server asli.")
     elif isolation["status"] == "fail":
@@ -203,12 +296,42 @@ def build_context(case_dir: Path) -> dict:
     custody = read_custody(case_dir)
     rules_path = case_dir / "rules.yar"
     rules = rules_path.read_text(encoding="utf-8") if rules_path.is_file() else None
+    lab = _load_json(case_dir / "isolation.json")
+    worker = _load_json(case_dir / "dynamic" / "worker.json") or {}
+    device_pkg = _load_json(case_dir / "dynamic" / "device_package.json")
 
     steps = summary.get("steps", {})
-    isolation = isolation_check(dns, har_entries, (steps.get("extract") or {}).get("status"))
+    isolation = isolation_check(dns, har_entries, (steps.get("extract") or {}).get("status"), lab)
 
-    ioc_list = sorted((iocs or {}).get("iocs", []), key=lambda x: SEVERITY_ORDER.get(x.get("severity"), 9))
-    behaviours = sorted((iocs or {}).get("behaviours", []), key=lambda x: SEVERITY_ORDER.get(x.get("severity"), 9))
+    # payload yang di-dump saat runtime (unik per sha256)
+    payloads, seen = [], set()
+    for d in worker.get("dropped") or []:
+        if d.get("sha256") and d["sha256"] not in seen:
+            seen.add(d["sha256"])
+            payloads.append({**d, "is_dex": str(d.get("magic", "")).startswith("6465780a"),
+                             "present": (case_dir / "dynamic" / d.get("file", "")).is_file()})
+
+    all_iocs = sorted(_dedupe_evidence((iocs or {}).get("iocs", [])), key=lambda x: SEVERITY_ORDER.get(x.get("severity"), 9))
+    ioc_list = [i for i in all_iocs if i.get("attribution") != "background"]
+    background_iocs = [i for i in all_iocs if i.get("attribution") == "background"]
+    payload_iocs = [i for i in ioc_list if i.get("evidence")
+                    and any(e.startswith("dynamic/dropped/") for e in i["evidence"]) and i.get("type") != "hash"]
+    attr = attribution_index(all_iocs)
+    timeline, hidden_bg = build_timeline(custody, hooks, dns, har_entries, attr, (lab or {}).get("sample_start_utc"))
+
+    # permission: kalau manifest tidak terbaca tool statis, pakai hasil parser Android di emulator
+    perm_from_device = False
+    dangerous_perms = [p for p in (static or {}).get("permissions", []) if p.get("dangerous")]
+    other_perms = [p for p in (static or {}).get("permissions", []) if not p.get("dangerous")]
+    if not (static or {}).get("permissions") and (device_pkg or {}).get("requested_permissions"):
+        perm_from_device = True
+        flagged = {i["value"] for i in all_iocs if i.get("type") == "permission"}
+        dangerous_perms = [{"name": n} for n in device_pkg["requested_permissions"] if n in flagged]
+        other_perms = [{"name": n} for n in device_pkg["requested_permissions"] if n not in flagged]
+    static_pkg = (static or {}).get("package")
+    device_name = (device_pkg or {}).get("package")
+    behaviours = sorted(_dedupe_evidence((iocs or {}).get("behaviours", [])),
+                        key=lambda x: SEVERITY_ORDER.get(x.get("severity"), 9))
     sev_count = {s: sum(1 for x in ioc_list + behaviours if x.get("severity") == s) for s in ("high", "medium", "low")}
 
     hash_input = next((c for c in custody if c.get("action") == "hash_input"), {})
@@ -223,21 +346,30 @@ def build_context(case_dir: Path) -> dict:
             else (static or {}).get("sample", {}).get("file_name") or "-",
             "sha256": sample.get("sha256") or hash_input.get("sha256") or case_dir.name,
             "md5": sample.get("md5") or hash_input.get("md5") or "-",
-            "package": (static or {}).get("package") or (iocs or {}).get("sample", {}).get("package") or "-",
+            "package": static_pkg or (iocs or {}).get("sample", {}).get("package") or device_name or "-",
+            "package_from_device": bool(device_name and not static_pkg),
             "version": (static or {}).get("version_name"),
-            "sdk": f"{static.get('min_sdk')} – {static.get('target_sdk')}" if static else None,
+            "sdk": f"{static.get('min_sdk') or '?'} – {static.get('target_sdk') or '?'}"
+            if static and (static.get("min_sdk") or static.get("target_sdk")) else None,
         },
         "fixture_steps": [k for k, v in steps.items() if v.get("status") == "fixture"],
         "steps": steps,
-        "summary_lines": _executive_summary(static, iocs, isolation),
+        "summary_lines": _executive_summary(static, iocs, isolation, payloads, device_pkg, dangerous_perms),
         "static": static,
-        "dangerous_permissions": [p for p in (static or {}).get("permissions", []) if p.get("dangerous")],
-        "other_permissions": [p for p in (static or {}).get("permissions", []) if not p.get("dangerous")],
+        "dangerous_permissions": dangerous_perms,
+        "other_permissions": other_perms,
+        "perm_from_device": perm_from_device,
+        "device_pkg": device_pkg,
         "iocs": ioc_list,
+        "background_iocs": background_iocs,
+        "payloads": payloads,
+        "payload_iocs": payload_iocs,
         "behaviours": behaviours,
         "sev_count": sev_count,
-        "timeline": build_timeline(custody, hooks, dns, har_entries),
+        "timeline": timeline,
+        "hidden_background_events": hidden_bg,
         "isolation": isolation,
+        "lab": lab,
         "integrity": summary.get("integrity", {}),
         "chain": verify_chain(case_dir),
         "custody": custody,
@@ -252,6 +384,7 @@ def render_html(context: dict) -> str:
     env = Environment(loader=FileSystemLoader(TEMPLATES),
                       autoescape=select_autoescape(["html", "j2"], default=True))  # isi malware WAJIB di-escape
     env.filters["evhref"] = evidence_href
+    env.filters["evlabel"] = evidence_label
     return env.get_template("report.html.j2").render(**context)
 
 
