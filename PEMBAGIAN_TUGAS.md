@@ -55,7 +55,7 @@ Slide mengasumsikan 5 orang (1 orang = 1 modul). Karena tim kita **3 orang**, 5 
 |---|---|---|---|---|
 | **A: Static & Detection** | `__________` | **1 Collect** + **4 Detect** | ●●●○ | Membedah APK tanpa menjalankannya, lalu mengubah semua temuan menjadi IOC & YARA rule |
 | **B: Dynamic Sandbox** | `Cakgemblung` | **3 Extract** (+ lab isolasi) | ●●●● | Membangun lab terisolasi, menjalankan APK di emulator, merekam perilaku via Frida & fake server |
-| **C: Integrity, Report & Integrasi** | `__________` | **2 Protect** + **5 Report** + `triage.py` | ●●●○ | Hash & custody log, laporan akhir, dan script yang menyambungkan semua modul |
+| **C: Integrity, Report & Integrasi** | `zeinmhasan` | **2 Protect** + **5 Report** + `triage.py` | ●●●○ | Hash & custody log, laporan akhir, dan script yang menyambungkan semua modul |
 
 Alasan pembagian:
 - **Collect + Detect** sama-sama mengolah data teks/JSON di Python, dan Detect paling banyak memakai output Collect.
@@ -441,11 +441,11 @@ Urutan tahap pengerjaan. Waktunya fleksibel: tahap berikutnya boleh dimulai begi
 | Modul | Pemegang | Status | Terakhir Diperbarui | Next Step |
 |---|---|---|---|---|
 | 1 Collect | A | ⬜ Belum mulai (stub siap) | 2026-12-11 | Implementasi `static_scanner.run()`, cek dengan validator kontrak |
-| 2 Protect | C | 🟨 Dikerjakan | 2026-12-11 | Intake, verifikasi hash, hash output, custody chain **sudah jalan & dites**. Sisa: uji dengan zip AES asli dari MalwareBazaar |
+| 2 Protect | C | ✅ Selesai (DoD terpenuhi) | 2026-12-13 | Intake (APK & zip AES MalwareBazaar), verifikasi hash awal = akhir, hash semua output, custody chain berantai. Diuji dengan sampel malware asli |
 | 3 Extract + Lab | B | ✅ Selesai (DoD terpenuhi) | 2026-12-13 | Dua backend (`SANDBOX_BACKEND=avd` untuk emulator di Windows, `wsl` untuk namespace WSL2), keduanya fail-closed dengan uji isolasi dari dalam sandbox sebelum sampel dipasang (`isolation.json`). Diuji: APK bersih (avd, cold boot tanpa snapshot) & malware Cerberus (wsl). Sisa: integrasi dengan Modul A |
 | 4 Detect | A | ⬜ Belum mulai (stub siap) | 2026-12-11 | Kembangkan dengan `tests/fixtures/` tanpa menunggu modul 3 |
-| 5 Report | C | 🟨 Dikerjakan | 2026-12-13 | Sudah dites dengan output asli (APK bersih + malware BankBot): uji isolasi, atribusi trafik, payload tersembunyi, permission dari perangkat (§4.4.1). Sisa: uji dengan output modul A tim |
-| `triage.py` | C | 🟨 Dikerjakan | 2026-12-12 | Urutan baru: verifikasi bukti sebelum report; flag `--no-pdf`. Sisa: integrasi modul asli |
+| 5 Report | C | ✅ Selesai (DoD terpenuhi) | 2026-12-13 | HTML + PDF (juga dari WSL), uji isolasi, atribusi trafik, payload tersembunyi (DEX/JAR), permission dari perangkat. Diuji dengan APK bersih & malware asli. Sisa: tampilkan output Modul A begitu tersedia |
+| `triage.py` | C | ✅ Selesai (DoD terpenuhi) | 2026-12-13 | Pipeline protect → collect → extract → detect → verifikasi → report → hash output; modul yang belum ada ditandai, pipeline tetap jalan. Sisa: uji ulang setelah Modul A masuk |
 
 Legenda status: ⬜ Belum mulai · 🟨 Dikerjakan · 🟦 Menunggu modul lain · 🟥 Blocked · ✅ Selesai (DoD terpenuhi)
 
@@ -468,6 +468,18 @@ Legenda status: ⬜ Belum mulai · 🟨 Dikerjakan · 🟦 Menunggu modul lain �
 ```
 
 <!-- ==== TULIS ENTRI BARU DI BAWAH GARIS INI ==== -->
+
+### [2026-12-13 20:40 WIB] zeinmhasan | Peran C: status akhir + panduan demo
+**Dikerjakan:**
+- Modul 2 Protect, 5 Report, dan `triage.py` ditandai selesai; nama pemegang Peran C diisi
+- Report: badge jenis payload yang di-dump (DEX / JAR/ZIP)
+- Panduan demo `DEMO.md` + `lab/scripts/demo.sh` (cek kesiapan lab, siapkan & cadangkan case sampel demo, jalankan sampel baru dari dosen, buka report) + `lab/demo_samples.txt`
+**Hasil / Bukti:**
+- `pytest` lulus; `bash -n lab/scripts/demo.sh` OK
+**Masalah / Blocker:**
+- Report & demo baru lengkap setelah Modul A (IOC, YARA, permission) masuk
+**Next Step:**
+- Uji ulang pipeline penuh setelah Modul A di-merge
 
 ### [2026-12-13 20:00 WIB] zeinmhasan | Modul 3 Extract: perbaikan isolasi & backend WSL (Peran B)
 **Dikerjakan:**
