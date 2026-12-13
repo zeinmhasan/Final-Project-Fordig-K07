@@ -469,6 +469,23 @@ Legenda status: ⬜ Belum mulai · 🟨 Dikerjakan · 🟦 Menunggu modul lain �
 
 <!-- ==== TULIS ENTRI BARU DI BAWAH GARIS INI ==== -->
 
+### [2026-12-13 23:20 WIB]  wscregar | **Peran A: Static & Detection**
+- **Selesai (Implementasi Modul 1 & Modul 4)**:
+  - Mengimplementasikan `modules/collect/static_scanner.py` untuk ekstraksi penuh metadata APK, sertifikat penandatangan, komponen manifest, library native, URL/domain, serta *hardcoded secrets* lintas seluruh file `classes*.dex` dan mencatatnya ke `custody.jsonl`.
+  - Mengimplementasikan `modules/detect/indicator_builder.py` untuk menyusun `iocs.json` dari korelasi data statis (`static.json`) dan dinamis (`hooks.log`, `dns.log`, `flows.har`), lengkap dengan aturan eskalasi *severity* (`medium` $\rightarrow$ `high` jika aktif saat *runtime*), pelabelan atribusi, dan tautan koordinat bukti (`evidence`).
+  - Mengimplementasikan `modules/detect/yara_gen.py` untuk menghasilkan `rules.yar` berisi dua rule (`_Indicators` berbasis string untuk *bytecode* DEX dan `_ExactHash` berbasis `hash.sha256` untuk file APK utuh) dengan verifikasi kompilasi dan pencocokan otomatis menggunakan `yara-python`.
+- **Selesai (Pengujian & Validasi DoD)**:
+  - Menjalankan uji gabungan statis + dinamis (`test_fusion`) serta memastikan seluruh unit test repositori lulus (`pytest`: **34 passed in 3.75s**).
+  - Menguji pada **1 APK bersih** F-Droid `com.beemasfincon.cyclicalarms_2026120301.apk` (`ca8418af...4c3a`): menghasilkan 12 permission, 0 URL, 0 secret, 3 IOC dengan **0 temuan risiko `high`**, rantai *custody* utuh (96 entri), dan YARA *match* akurat pada APK maupun DEX.
+  - Menguji pada **3 sampel malware berbeda** tanpa *error* serta memvalidasi `contracts`, `custody verify`, dan *cross-check* YARA (hasil `[]` / 0 *false positive* di DEX APK bersih):
+    1. `8a9d86ef...067e.zip` (`com.android.trust.provider`, MalwareBazaar): 26 permission, 8 IOC, *custody* utuh (13 entri), 0 *false positive*.
+    2. `9dbd7ac5...327c.zip` (`com.readerapp.backup231`, MalwareBazaar): 35 permission, 15 IOC, YARA *match* `['backup231_9dbd7ac5_Indicators']` di DEX malware, *custody* utuh (13 entri), 0 *false positive*.
+    3. `DynamicSource1.apk` (`edu.wayne.cs`, DroidBench): 2 permission, 3 IOC, YARA *match* `['cs_c8e041d4_Indicators']` di DEX malware, *custody* utuh (12 entri), 0 *false positive*.
+- **Kendala & Solusi Teknis**:
+  - *Malware manifest manipulation*: `androguard` kerap melempar `KeyError` saat membaca atribut manifest yang dimodifikasi; diatasi dengan pembungkus `_safe_call()` agar pemindaian tetap berjalan.
+  - *False positive domain C2*: byte sertifikat DER (`0x30 0x82`), alamat email, dan simbol Kotlin/Compose sempat tertangkap regex domain; diatasi dengan filter struktur DER dan *allowlist* pola simbol internal.
+  - *Ketidakcocokan string YARA pada DEX*: nama *package* bertitik di `AndroidManifest.xml` tidak selalu ada di `classes.dex` (atau tersembunyi pada malware *packed*); diatasi dengan mengonversi descriptor ke format Dalvik (`/`), memverifikasi keberadaan string langsung di byte `classes*.dex`, serta menambahkan *fallback* ekstraksi descriptor kelas non-sistem (`L...;`).
+
 ### [2026-12-13 20:40 WIB] zeinmhasan | Peran C: status akhir + panduan demo
 **Dikerjakan:**
 - Modul 2 Protect, 5 Report, dan `triage.py` ditandai selesai; nama pemegang Peran C diisi
