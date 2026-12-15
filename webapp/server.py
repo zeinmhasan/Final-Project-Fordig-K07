@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import mimetypes
+import os
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -33,8 +34,17 @@ CSP_REPORT = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:; scr
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 
+def public_hosts() -> set[str]:
+    """Hostname publik dari env FP_WEB_PUBLIC_HOST (dipisah koma), untuk demo lewat reverse proxy
+    (mis. Caddy di VM). Server tetap mendengarkan di 127.0.0.1; hanya nama ini yang ditambahkan
+    ke daftar Host/Origin yang diterima."""
+    raw = os.environ.get("FP_WEB_PUBLIC_HOST", "")
+    return {h.strip().lower() for h in raw.split(",") if h.strip()}
+
+
 def create_app(runner: core.Runner | None = None) -> Flask:
     app = Flask(__name__)
+    allowed_hosts = LOCAL_HOSTS | public_hosts()
     app.config["MAX_CONTENT_LENGTH"] = 300 * 1024 * 1024
     app.jinja_env.trim_blocks = True
     app.jinja_env.lstrip_blocks = True
@@ -43,7 +53,7 @@ def create_app(runner: core.Runner | None = None) -> Flask:
 
     @app.before_request
     def only_local():
-        if urlparse("//" + (request.host or "")).hostname not in LOCAL_HOSTS:
+        if urlparse("//" + (request.host or "")).hostname not in allowed_hosts:
             abort(403)
         if request.method == "POST":
             # browser modern mengirim Sec-Fetch-Site: same-origin untuk form dari halaman ini sendiri
@@ -53,7 +63,7 @@ def create_app(runner: core.Runner | None = None) -> Flask:
                     abort(403)
             else:
                 src = request.headers.get("Origin") or request.headers.get("Referer")
-                if src and (src == "null" or urlparse(src).hostname not in LOCAL_HOSTS):
+                if src and (src == "null" or urlparse(src).hostname not in allowed_hosts):
                     abort(403)
 
     @app.after_request
@@ -185,8 +195,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.host not in ("127.0.0.1", "localhost", "::1"):
         ap.error("server ini menerima malware: hanya boleh mendengarkan di loopback (127.0.0.1)")
     app = create_app()
+    pub = sorted(public_hosts())
     print(f"\n  APK Triage Sandbox (web) → buka http://localhost:{args.port} di browser\n"
-          f"  Ctrl+C untuk berhenti.\n", flush=True)
-    app.run(host=args.host, port=args.port, threaded=True, debug=False, use_reloader=False)
+          + (f"  host publik (lewat reverse proxy): {', '.join(pub)}\n" if pub else "")
+          + "  Ctrl+C untuk berhenti.\n", flush=True)
+    if pub:
+        # dibuka ke luar lewat reverse proxy: pakai server WSGI produksi, bukan server bawaan Flask
+        from waitress import serve
+        serve(app, host=args.host, port=args.port, threads=8, max_request_body_size=app.config["MAX_CONTENT_LENGTH"])
+    else:
+        app.run(host=args.host, port=args.port, threaded=True, debug=False, use_reloader=False)
     return 0
 

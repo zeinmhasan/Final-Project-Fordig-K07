@@ -88,6 +88,22 @@ def test_accepts_form_from_own_page(env):
     assert r.status_code == 302
 
 
+def test_public_host_only_when_configured(env, monkeypatch):
+    # demo lewat reverse proxy: hanya hostname di FP_WEB_PUBLIC_HOST yang ditambahkan, host lain tetap ditolak
+    host = "fp-demo.eastasia.cloudapp.azure.com"
+    assert env["client"].get("/", headers={"Host": host}).status_code == 403
+    monkeypatch.setenv("FP_WEB_PUBLIC_HOST", f" {host.upper()} ,")
+    c = create_app(FakeRunner()).test_client()
+    assert c.get("/", headers={"Host": host}).status_code == 200
+    assert c.get("/", headers={"Host": "evil.example"}).status_code == 403
+    ok = c.post("/analyze", data={"mode": "hash", "hash": "e" * 64},
+                headers={"Host": host, "Origin": f"https://{host}"})
+    assert ok.status_code == 302
+    bad = c.post("/analyze", data={"mode": "hash", "hash": "e" * 64},
+                 headers={"Host": host, "Origin": "https://evil.example"})
+    assert bad.status_code == 403
+
+
 def test_case_page_is_friendly_and_escaped(env):
     iocs_path = env["case"] / "iocs.json"
     iocs = json.loads(iocs_path.read_text(encoding="utf-8"))

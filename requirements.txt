@@ -14,4 +14,5 @@ mitmproxy>=10.0        # fake gateway offline (lihat lab/SETUP_LAB.md)
 # ---- Peran C: Report ----
 Jinja2>=3.1
 Flask>=3.0             # tampilan web lokal (webapp/), opsional
+waitress>=3.0          # server web saat dibuka lewat reverse proxy (FP_WEB_PUBLIC_HOST), opsional
 # weasyprint untuk PDF opsional (di Windows butuh GTK), alternatif: print HTML dari browser
