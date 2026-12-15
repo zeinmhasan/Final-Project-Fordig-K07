@@ -26,8 +26,10 @@ from pathlib import Path
 from urllib.parse import quote
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+from markupsafe import Markup
 
 from modules.common.custody import log_custody, read_custody, utc_now, verify_chain
+from modules.report import specimen
 
 ACTOR = "report_builder"
 TEMPLATES = Path(__file__).parent / "templates"
@@ -383,12 +385,38 @@ def build_context(case_dir: Path) -> dict:
     }
 
 
+FONTS = Path(__file__).resolve().parents[2] / "webapp" / "static" / "fonts"
+_FONT_FACES = (("Plex Sans", 400, "ibm-plex-sans-latin-400-normal.woff2"),
+               ("Plex Sans", 500, "ibm-plex-sans-latin-500-normal.woff2"),
+               ("Plex Mono", 400, "ibm-plex-mono-latin-400-normal.woff2"),
+               ("Plex Condensed", 500, "ibm-plex-sans-condensed-latin-500-normal.woff2"))
+
+
+def font_css() -> str:
+    """@font-face dengan data URI, supaya laporan (HTML mandiri & PDF) memakai huruf yang sama dengan web
+    tanpa memuat apa pun dari luar. Kalau file font tidak ada, laporan jatuh ke font sistem."""
+    import base64
+    rules = []
+    for family, weight, name in _FONT_FACES:
+        try:
+            data = base64.b64encode((FONTS / name).read_bytes()).decode("ascii")
+        except OSError:
+            continue
+        rules.append(f'@font-face {{ font-family: "{family}"; font-weight: {weight}; font-display: swap; '
+                     f'src: url(data:font/woff2;base64,{data}) format("woff2"); }}')
+    return "\n".join(rules)
+
+
 def render_html(context: dict) -> str:
     env = Environment(loader=FileSystemLoader(TEMPLATES),
                       autoescape=select_autoescape(["html", "j2"], default=True))  # isi malware WAJIB di-escape
     env.filters["evhref"] = evidence_href
     env.filters["evlabel"] = evidence_label
-    return env.get_template("report.html.j2").render(**context)
+    sha = (context.get("sample") or {}).get("sha256")
+    # SVG spesimen hanya berisi angka dan glyph [0-9a-f] dari hash, aman ditandai Markup.
+    extra = {"font_css": Markup(font_css()), "specimen_svg": Markup(specimen.svg(sha, 176)),
+             "specimen_tag": specimen.tag(sha)}
+    return env.get_template("report.html.j2").render(**{**extra, **context})
 
 
 _WINDOWS_BROWSERS = (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",

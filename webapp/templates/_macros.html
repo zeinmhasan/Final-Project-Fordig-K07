@@ -24,14 +24,17 @@
 <span class="sev sev-{{ s }}">{{ {'high': 'Tinggi', 'medium': 'Sedang', 'low': 'Rendah'}.get(s, s) }}</span>
 {% endmacro %}
 
+{% macro spc(sha, level='danger') %}<span class="spc {{ {'ok': 'ok', 'warn': 'warn'}.get(level, '') }}">{{ specimen_tag(sha) }}</span>{% endmacro %}
+
 {% macro case_cards(cases) %}
 <div class="cards">
   {% for c in cases %}
   <a class="case-card" href="{{ url_for('case', sha=c.sha256) }}">
-    {{ verdict_badge(c.level, c.title) }}
+    <span class="meta">{{ spc(c.sha256, c.level) }}{{ verdict_badge(c.level, c.title) }}</span>
     <strong class="mono-ish">{{ c.package }}</strong>
     <span class="muted small break">{{ c.file if c.file and c.file|length < 40 else (c.sha256[:16] ~ '…') }}</span>
-    <span class="muted small">{{ c.high }} tinggi · {{ c.medium }} sedang{% if c.extract == 'error' %} · statis saja{% endif %} · {{ c.when[:16]|replace('T', ' ') }} UTC</span>
+    <span class="figs"><b{% if c.high %} class="hi"{% endif %}>{{ c.high }}</b> tinggi · <b>{{ c.medium }}</b> sedang{% if c.extract == 'error' %} · statis saja{% endif %}</span>
+    <span class="meta"><span>{{ c.when[:16]|replace('T', ' ') }} UTC</span></span>
   </a>
   {% endfor %}
 </div>

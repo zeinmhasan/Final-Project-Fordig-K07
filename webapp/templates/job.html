@@ -3,7 +3,7 @@
 {% block content %}
 <section class="job-head">
   <div>
-    <p class="eyebrow" id="job-status">Menyiapkan…</p>
+    <p class="spc" id="job-status">Menyiapkan…</p>
     <h1 class="break">{{ job.label }}</h1>
     <p class="muted small mono" id="job-sha">{{ job.sha256 or '' }}</p>
   </div>
@@ -36,15 +36,15 @@
   <section class="panel">
     <h2>Di dalam sandbox</h2>
     <div class="sandbox-diagram" aria-label="Diagram sandbox">
-      <div class="sd-node phone"><span class="sd-ico" aria-hidden="true"></span><strong>HP virtual</strong><span class="muted small">aplikasi dijalankan di sini</span></div>
-      <div class="sd-arrow" aria-hidden="true"></div>
+      <div class="sd-node phone"><strong>HP virtual</strong><span class="muted small">aplikasi dijalankan di sini</span></div>
+      <div class="sd-lane" id="sd-lane" aria-hidden="true"></div>
       <div class="sd-node trap"><strong>Server palsu</strong><span class="muted small">menjawab &amp; merekam semua permintaan</span>
         <div class="sd-counters">
           <div><span class="big-num" id="c-dns">0</span><span class="small">pencarian alamat</span></div>
           <div><span class="big-num" id="c-http">0</span><span class="small">permintaan web</span></div>
         </div>
       </div>
-      <div class="sd-wall" aria-hidden="true"><span>×</span></div>
+      <div class="sd-wall" aria-hidden="true"></div>
       <div class="sd-node net"><strong>Internet asli</strong><span class="muted small">jalur diblokir firewall</span></div>
     </div>
 

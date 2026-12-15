@@ -18,6 +18,7 @@ from urllib.parse import urlparse
 from flask import Flask, Response, abort, jsonify, redirect, render_template, request, send_file, url_for
 from werkzeug.utils import secure_filename
 
+from modules.report import specimen
 from webapp import core
 from webapp.friendly import case_card, case_view
 
@@ -29,7 +30,7 @@ ALLOWED_FILES = {
 TEXT_TYPES = {".json", ".jsonl", ".log", ".har", ".yar", ".txt"}
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; "
        "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
-CSP_REPORT = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'none'; "
+CSP_REPORT = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; script-src 'none'; "
               "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
@@ -48,6 +49,7 @@ def create_app(runner: core.Runner | None = None) -> Flask:
     app.config["MAX_CONTENT_LENGTH"] = 300 * 1024 * 1024
     app.jinja_env.trim_blocks = True
     app.jinja_env.lstrip_blocks = True
+    app.jinja_env.globals.update(specimen_points=specimen.points, specimen_tag=specimen.tag)
     runner = runner or core.Runner()
     app.config["RUNNER"] = runner
 

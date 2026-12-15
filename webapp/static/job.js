@@ -9,9 +9,23 @@
   const CAT = { sms: "SMS", privasi: "data pribadi", kode: "kode tersembunyi", jaringan: "jaringan" };
   let last = {}, redirected = false, timer = null;
 
+  // Paket kecil berjalan dari HP virtual ke server palsu setiap kali hitungan DNS/HTTP bertambah.
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function packet() {
+    const lane = $("sd-lane");
+    if (!lane || reduce || lane.childElementCount >= 3) return;
+    const p = el("span", "pkt");
+    p.addEventListener("animationend", () => p.remove());
+    lane.appendChild(p);
+  }
+
   function setNum(id, n) {
     const e = $(id);
-    if (String(n) !== e.textContent) { e.textContent = n; e.classList.remove("bump"); void e.offsetWidth; e.classList.add("bump"); }
+    if (String(n) !== e.textContent) {
+      const grew = Number(n) > Number(e.textContent || 0);
+      e.textContent = n; e.classList.remove("bump"); void e.offsetWidth; e.classList.add("bump");
+      if (grew) packet();
+    }
   }
 
   function replaceList(ul, items, emptyText) {
@@ -37,7 +51,7 @@
     if (live.observe) {
       $("observe").classList.remove("hidden");
       const done = live.observe.seconds - live.observe.remaining;
-      $("observe-fill").style.width = Math.min(100, (100 * done) / live.observe.seconds) + "%";
+      $("observe-fill").style.transform = "scaleX(" + Math.min(1, done / live.observe.seconds) + ")";
       $("observe-text").textContent = live.observe.remaining > 0
         ? "Mengamati aplikasi: sisa " + live.observe.remaining + " dari " + live.observe.seconds + " detik"
         : "Pengamatan selesai, mengumpulkan rekaman…";

@@ -1,19 +1,34 @@
 {% extends "base.html" %}
 {% from "_macros.html" import options, case_cards %}
 {% block content %}
+{% set hero = (cases|selectattr('level', 'equalto', 'danger')|first) or (cases|first) %}
+{% set seed = hero.sha256 if hero else '' %}
 <section class="hero">
-  <h1>Periksa aplikasi Android mencurigakan, tanpa risiko</h1>
-  <p class="lead">Masukkan file APK atau hash-nya. Aplikasi akan dibedah, lalu dijalankan di HP virtual yang
-    jaringannya terkurung. Hasilnya: apa yang dilakukan aplikasi, ke mana ia mencoba mengirim data, dan buktinya.</p>
+  <div class="hero-text">
+    <p class="spc">Lab karantina APK · jaringan terkurung</p>
+    <h1>Periksa aplikasi Android mencurigakan, tanpa risiko</h1>
+    <p class="lead">Masukkan file APK atau hash-nya. Aplikasi akan dibedah, lalu dijalankan di HP virtual yang
+      jaringannya terkurung. Hasilnya: apa yang dilakukan aplikasi, ke mana ia mencoba mengirim data, dan buktinya.</p>
+    <div class="hero-actions">
+      <a class="btn primary big" href="#mulai">Mulai analisis</a>
+      <a class="btn big" href="{{ url_for('cases') }}">Lihat riwayat</a>
+    </div>
+  </div>
+  <figure class="specimen" id="specimen" aria-hidden="true">
+    <span class="ring"></span>
+    <canvas></canvas>
+    <figcaption class="tag tl"><b>{{ specimen_tag(seed) }}</b><br>{{ 'spesimen terakhir' if hero else 'spesimen contoh' }}</figcaption>
+    {% if hero %}<span class="tag br">{{ hero.package|truncate(34, True, '…') }}<br>{{ hero.high }} temuan risiko tinggi</span>{% endif %}
+  </figure>
 </section>
 
 {% if active %}
 <a class="banner info" href="{{ url_for('job_page', job_id=active.id) }}">
-  Sedang menganalisis <strong>{{ active.label }}</strong>. Lihat progresnya →
+  Sedang menganalisis <strong>{{ active.label }}</strong>. Lihat progresnya
 </a>
 {% endif %}
 
-<section class="panel input-panel">
+<section class="panel input-panel" id="mulai">
   <div class="tabs" role="tablist">
     <button type="button" role="tab" class="tab active" data-tab="upload" aria-selected="true">Unggah file</button>
     <button type="button" role="tab" class="tab" data-tab="hash" aria-selected="false">Pakai hash</button>
@@ -23,6 +38,7 @@
   <form class="tabpane active" id="pane-upload" method="post" action="{{ url_for('analyze') }}" enctype="multipart/form-data">
     <input type="hidden" name="mode" value="upload">
     <label class="drop" id="drop">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m0 0L7 8m5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
       <input type="file" name="file" id="file" accept=".apk,.zip" required>
       <span class="drop-title" id="drop-title">Tarik file ke sini, atau klik untuk memilih</span>
       <span class="muted small">.apk, atau .zip berpassword <code>infected</code> dari MalwareBazaar · maks. 300 MB</span>
@@ -71,19 +87,21 @@
 <section class="how">
   <h2>Apa yang terjadi setelah Anda menekan tombol</h2>
   <ol class="steps5">
-    <li><span class="n">1</span><strong>Amankan bukti</strong><span>Sidik jari file (hash) dicatat. Yang dianalisis hanya salinannya, dan setiap langkah dicatat di buku catatan yang tidak bisa diubah diam-diam.</span></li>
-    <li><span class="n">2</span><strong>Bedah isi file</strong><span>Tanpa dijalankan: izin yang diminta, alamat server, token rahasia, dan kode tersembunyi.</span></li>
-    <li><span class="n">3</span><strong>Jalankan di sandbox</strong><span>Dipasang di HP virtual. Semua koneksinya dibelokkan ke server palsu, jadi tidak ada yang sampai ke penjahat. Setiap aksi aplikasi direkam.</span></li>
-    <li><span class="n">4</span><strong>Kumpulkan temuan</strong><span>Hasil langkah 2 dan 3 digabung menjadi daftar indikator berbahaya, beserta tanda pengenal (YARA) untuk mendeteksi aplikasi ini lagi.</span></li>
-    <li><span class="n">5</span><strong>Laporan</strong><span>Ringkasan yang mudah dibaca, dan setiap temuan bisa ditelusuri ke buktinya.</span></li>
+    <li><span class="n">01</span><strong>Amankan bukti</strong><span>Sidik jari file (hash) dicatat. Yang dianalisis hanya salinannya, dan setiap langkah dicatat di buku catatan yang tidak bisa diubah diam-diam.</span></li>
+    <li><span class="n">02</span><strong>Bedah isi file</strong><span>Tanpa dijalankan: izin yang diminta, alamat server, token rahasia, dan kode tersembunyi.</span></li>
+    <li><span class="n">03</span><strong>Jalankan di sandbox</strong><span>Dipasang di HP virtual. Semua koneksinya dibelokkan ke server palsu, jadi tidak ada yang sampai ke penjahat. Setiap aksi aplikasi direkam.</span></li>
+    <li><span class="n">04</span><strong>Kumpulkan temuan</strong><span>Hasil langkah 2 dan 3 digabung menjadi daftar indikator berbahaya, beserta tanda pengenal (YARA) untuk mendeteksi aplikasi ini lagi.</span></li>
+    <li><span class="n">05</span><strong>Laporan</strong><span>Ringkasan yang mudah dibaca, dan setiap temuan bisa ditelusuri ke buktinya.</span></li>
   </ol>
 </section>
 
 {% if cases %}
 <section>
-  <div class="sec-head"><h2>Analisis terakhir</h2><a href="{{ url_for('cases') }}">Lihat semua →</a></div>
+  <div class="sec-head"><h2>Analisis terakhir</h2><a href="{{ url_for('cases') }}">Lihat semua</a></div>
   {{ case_cards(cases) }}
 </section>
 {% endif %}
+<script type="application/json" id="specimen-data">{{ {"points": specimen_points(seed)}|tojson }}</script>
 {% endblock %}
-{% block scripts %}<script src="{{ url_for('static', filename='index.js') }}"></script>{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='index.js') }}"></script>
+<script src="{{ url_for('static', filename='specimen.js') }}"></script>{% endblock %}

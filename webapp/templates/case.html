@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import sev %}
+{% from "_macros.html" import sev, spc %}
 {% block title %}{{ v.verdict.title }}: {{ v.sample.package }} · APK Triage Sandbox{% endblock %}
 {% block content %}
 {% set s = v.sample %}
@@ -9,17 +9,21 @@
 
 <section class="verdict v-{{ v.verdict.level }}">
   <div class="verdict-main">
-    <p class="eyebrow">Kesimpulan</p>
+    {{ spc(s.sha256, v.verdict.level) }}
     <h1>{{ v.verdict.title }}</h1>
     <p>{{ v.verdict.text }}</p>
     {% if v.verdict.partial %}<p class="partial">{{ v.verdict.partial }}</p>{% endif %}
+    <dl class="verdict-id">
+      <dt>Aplikasi</dt><dd class="break">{{ s.package }}{% if s.version %} <span class="muted">v{{ s.version }}</span>{% endif %}</dd>
+      <dt>File</dt><dd class="break">{{ s.file_name }}</dd>
+      <dt>SHA-256</dt><dd class="mono small break">{{ s.sha256 }}</dd>
+      {% if v.mb and v.mb.signature %}<dt>MalwareBazaar</dt><dd>keluarga <strong>{{ v.mb.signature }}</strong>{% if v.mb.first_seen %} <span class="muted small">· pertama dilaporkan {{ v.mb.first_seen[:10] }}</span>{% endif %}<br><span class="muted small">sumber eksternal, bukan hasil analisis alat ini</span></dd>{% endif %}
+    </dl>
   </div>
-  <dl class="verdict-id">
-    <dt>Aplikasi</dt><dd class="break">{{ s.package }}{% if s.version %} <span class="muted">v{{ s.version }}</span>{% endif %}</dd>
-    <dt>File</dt><dd class="break">{{ s.file_name }}</dd>
-    <dt>SHA-256</dt><dd class="mono small break">{{ s.sha256 }}</dd>
-    {% if v.mb and v.mb.signature %}<dt>MalwareBazaar</dt><dd>keluarga <strong>{{ v.mb.signature }}</strong>{% if v.mb.first_seen %} <span class="muted small">· pertama dilaporkan {{ v.mb.first_seen[:10] }}</span>{% endif %}<br><span class="muted small">sumber eksternal, bukan hasil analisis alat ini</span></dd>{% endif %}
-  </dl>
+  <figure class="specimen" id="specimen" aria-hidden="true">
+    <span class="ring"></span>
+    <canvas></canvas>
+  </figure>
 </section>
 
 <section class="counts">
@@ -107,7 +111,7 @@
 <section class="panel">
   <h2>Izin berbahaya yang diminta</h2>
   <div class="chips">{% for p in v.permissions %}<span class="chip warn" title="{{ p.name }}">{{ p.text }}</span>{% endfor %}</div>
-  {% if v.other_permission_count %}<p class="muted small">+ {{ v.other_permission_count }} izin biasa lainnya.</p>{% endif %}
+  {% if v.other_permission_count %}<p class="muted small">+ {{ v.other_permission_count }} izin biasa lainnya</p>{% endif %}
 </section>
 {% endif %}
 
@@ -152,13 +156,15 @@
       <span>{{ {'ok': 'berhasil', 'error': 'gagal', 'skipped': 'dilewati', 'fixture': 'data contoh', 'not_implemented': 'belum ada'}.get(st.status, st.status) }}</span>
       {% if st.status == 'error' and st.message %}<span class="small muted break">{{ st.message }}</span>{% endif %}</li>{% endfor %}
   </ul>
-  <p class="small">Unduh data mentah:
-    <a href="{{ url_for('case_file', sha=v.case_id, name='iocs.json') }}">iocs.json</a> ·
-    <a href="{{ url_for('case_file', sha=v.case_id, name='rules.yar') }}">rules.yar</a> ·
-    <a href="{{ url_for('case_file', sha=v.case_id, name='custody.jsonl') }}">custody.jsonl</a> ·
+  <p class="raw">Unduh data mentah
+    <a href="{{ url_for('case_file', sha=v.case_id, name='iocs.json') }}">iocs.json</a>
+    <a href="{{ url_for('case_file', sha=v.case_id, name='rules.yar') }}">rules.yar</a>
+    <a href="{{ url_for('case_file', sha=v.case_id, name='custody.jsonl') }}">custody.jsonl</a>
     <a href="{{ url_for('case_file', sha=v.case_id, name='static.json') }}">static.json</a></p>
 </section>
 
+<script type="application/json" id="specimen-data">{{ {"points": specimen_points(s.sha256)}|tojson }}</script>
 <script type="application/json" id="case-data">{{ {"destinations": v.destinations, "timeline": v.timeline, "package": s.package}|tojson }}</script>
 {% endblock %}
-{% block scripts %}<script src="{{ url_for('static', filename='case.js') }}"></script>{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='case.js') }}"></script>
+<script src="{{ url_for('static', filename='specimen.js') }}"></script>{% endblock %}
