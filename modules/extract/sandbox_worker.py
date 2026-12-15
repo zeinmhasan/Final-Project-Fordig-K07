@@ -138,12 +138,20 @@ class Worker:
     def quiet_background(self):
         """Matikan aplikasi bawaan yang ramai trafik latar (iklan/analitik) supaya log jaringan
         sebisa mungkin hanya berisi aktivitas sampel. Image tetap bersih: --user 0 + -wipe-data."""
-        removed = []
+        removed, slow = [], []
         for pkg in NOISY_PACKAGES:
-            r = self.adb("shell", "pm", "uninstall", "--user", "0", pkg, timeout=30)
+            try:
+                r = self.adb("shell", "pm", "uninstall", "--user", "0", pkg, timeout=60)
+            except subprocess.TimeoutExpired:
+                # langkah opsional: emulator lambat tidak boleh menggagalkan seluruh analisis
+                slow.append(pkg)
+                continue
             if "Success" in r.stdout:
                 removed.append(pkg)
-        self.step("quiet_background", True, ", ".join(removed) or "tidak ada")
+        detail = ", ".join(removed) or "tidak ada"
+        if slow:
+            detail += f" (timeout, dilewati: {', '.join(slow)})"
+        self.step("quiet_background", True, detail)
 
     def start_frida_server(self) -> bool:
         path = "/data/local/tmp/frida-server"

@@ -246,6 +246,10 @@ def run(apk_path: Path, case_dir: Path, static_path: Path | None = None,
                      if k in steps), {})
         what = "gagal di-install di emulator" if worker_rc == 3 else "package tidak bisa ditentukan setelah install"
         raise RuntimeError(f"sampel {what}: {str(last.get('detail', '-'))[-200:]}")
+    if worker_rc not in (0, None) and not any(k in steps for k in ("install", "install_retry", "install_resigned")):
+        # worker berhenti sebelum sampel dipasang: trafik yang terekam hanya baseline OS
+        errs = "; ".join(worker.get("errors") or []) or "lihat dynamic/worker_stdout.txt"
+        raise RuntimeError(f"analisis dinamis berhenti sebelum sampel dipasang (worker rc={worker_rc}): {errs[-250:]}")
     if worker_rc not in (0, None) and not worker.get("hook_events") and not dns and not entries:
         raise RuntimeError(f"analisis dinamis gagal (worker rc={worker_rc}); lihat {dyn / 'worker_stdout.txt'}")
     return outputs
