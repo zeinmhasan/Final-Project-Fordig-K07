@@ -6,6 +6,7 @@
 #   bash lab/scripts/demo.sh run <label|sha256|file> # analisis live (~2-3 menit), ringkasan, buka report
 #   bash lab/scripts/demo.sh open <label|sha256>    # buka report kasus cadangan (kalau demo live gagal)
 #   bash lab/scripts/demo.sh list                   # daftar sampel demo dan status cadangannya
+#   bash lab/scripts/demo.sh web [port]             # tampilan web untuk orang awam: http://localhost:8765
 #
 # Durasi observasi dinamis: FP_DYNAMIC_SECONDS (default demo 60 detik).
 set -uo pipefail
@@ -167,8 +168,14 @@ cmd_list() {
   done
 }
 
+cmd_web() {
+  local port=${1:-8765}
+  cd "$REPO" && exec "$PY" -m webapp --port "$port"
+}
+
 case "${1:-}" in
   check)   cmd_check ;;
+  web)     shift; cmd_web "$@" ;;
   prepare) cmd_prepare ;;
   run)     shift; cmd_run "$@" ;;
   open)    shift; cmd_open "$@" ;;

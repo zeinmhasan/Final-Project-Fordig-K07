@@ -1,0 +1,38 @@
+{% macro options(prefix, static_default=False) %}
+<details class="opts">
+  <summary>Pengaturan lanjutan</summary>
+  <label class="check"><input type="checkbox" name="static_only" value="1" {% if static_default %}checked{% endif %}>
+    Periksa isi file saja, jangan jalankan aplikasi (lebih cepat, ±20 detik)</label>
+  <label class="row">Lama mengamati aplikasi
+    <select name="seconds">
+      <option value="45">45 detik</option>
+      <option value="60" selected>60 detik (disarankan)</option>
+      <option value="90">90 detik</option>
+      <option value="120">2 menit</option>
+    </select>
+  </label>
+  <label class="check"><input type="checkbox" name="reanalyze" value="1">
+    Analisis ulang walaupun hasil untuk file ini sudah ada (hasil lama dipindah ke arsip, tidak dihapus)</label>
+</details>
+{% endmacro %}
+
+{% macro verdict_badge(level, title) %}
+<span class="vbadge v-{{ level }}">{{ title }}</span>
+{% endmacro %}
+
+{% macro sev(s) %}
+<span class="sev sev-{{ s }}">{{ {'high': 'Tinggi', 'medium': 'Sedang', 'low': 'Rendah'}.get(s, s) }}</span>
+{% endmacro %}
+
+{% macro case_cards(cases) %}
+<div class="cards">
+  {% for c in cases %}
+  <a class="case-card" href="{{ url_for('case', sha=c.sha256) }}">
+    {{ verdict_badge(c.level, c.title) }}
+    <strong class="mono-ish">{{ c.package }}</strong>
+    <span class="muted small break">{{ c.file if c.file and c.file|length < 40 else (c.sha256[:16] ~ '…') }}</span>
+    <span class="muted small">{{ c.high }} tinggi · {{ c.medium }} sedang{% if c.extract == 'error' %} · statis saja{% endif %} · {{ c.when[:16]|replace('T', ' ') }} UTC</span>
+  </a>
+  {% endfor %}
+</div>
+{% endmacro %}

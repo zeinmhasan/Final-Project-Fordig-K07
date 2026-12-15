@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% from "_macros.html" import options, case_cards %}
+{% block content %}
+<section class="hero">
+  <h1>Periksa aplikasi Android mencurigakan, tanpa risiko</h1>
+  <p class="lead">Masukkan file APK atau hash-nya. Aplikasi akan dibedah, lalu dijalankan di HP virtual yang
+    jaringannya terkurung. Hasilnya: apa yang dilakukan aplikasi, ke mana ia mencoba mengirim data, dan buktinya.</p>
+</section>
+
+{% if active %}
+<a class="banner info" href="{{ url_for('job_page', job_id=active.id) }}">
+  Sedang menganalisis <strong>{{ active.label }}</strong>. Lihat progresnya →
+</a>
+{% endif %}
+
+<section class="panel input-panel">
+  <div class="tabs" role="tablist">
+    <button type="button" role="tab" class="tab active" data-tab="upload" aria-selected="true">Unggah file</button>
+    <button type="button" role="tab" class="tab" data-tab="hash" aria-selected="false">Pakai hash</button>
+    <button type="button" role="tab" class="tab" data-tab="demo" aria-selected="false">Sampel contoh</button>
+  </div>
+
+  <form class="tabpane active" id="pane-upload" method="post" action="{{ url_for('analyze') }}" enctype="multipart/form-data">
+    <input type="hidden" name="mode" value="upload">
+    <label class="drop" id="drop">
+      <input type="file" name="file" id="file" accept=".apk,.zip" required>
+      <span class="drop-title" id="drop-title">Tarik file ke sini, atau klik untuk memilih</span>
+      <span class="muted small">.apk, atau .zip berpassword <code>infected</code> dari MalwareBazaar · maks. 300 MB</span>
+    </label>
+    <p class="hint">Windows Defender bisa langsung menghapus file APK malware. Kalau itu terjadi, gunakan zip berpassword
+      atau tab <em>Pakai hash</em>; file diunduh langsung ke dalam lab tanpa singgah di Windows.</p>
+    {{ options("u") }}
+    <button class="btn primary big" type="submit">Mulai analisis</button>
+  </form>
+
+  <form class="tabpane" id="pane-hash" method="post" action="{{ url_for('analyze') }}">
+    <input type="hidden" name="mode" value="hash">
+    <label class="field">Hash MD5, SHA-1 atau SHA-256
+      <input type="text" name="hash" required autocomplete="off" spellcheck="false"
+             pattern="[0-9a-fA-F]{32}|[0-9a-fA-F]{40}|[0-9a-fA-F]{64}" placeholder="contoh: a52d2105d680d029f9cc5c9c77f639e47ae520e41ce7294bbad77b8f2931796a">
+    </label>
+    {% if mb_ready %}
+    <p class="hint">Kalau file belum ada di lab, sampel diunduh otomatis dari MalwareBazaar (database malware publik)
+      sebagai zip berpassword, lalu langsung dianalisis.</p>
+    {% else %}
+    <p class="hint warn">Auth-Key MalwareBazaar belum dipasang di lab, jadi hanya hash yang filenya sudah ada di lab yang bisa dipakai.</p>
+    {% endif %}
+    {{ options("h") }}
+    <button class="btn primary big" type="submit">Cari &amp; analisis</button>
+  </form>
+
+  <form class="tabpane" id="pane-demo" method="post" action="{{ url_for('analyze') }}">
+    <input type="hidden" name="mode" value="demo">
+    <p class="hint">Sampel yang sudah disiapkan di lab. Kalau hasilnya sudah ada, langsung ditampilkan. Untuk
+      menjalankannya lagi secara live, centang <em>analisis ulang</em> di pengaturan lanjutan.</p>
+    <div class="demo-list">
+      {% for d in demos %}
+      <label class="demo-item">
+        <input type="radio" name="sample" value="{{ d.label }}" {% if loop.first %}checked{% endif %}>
+        <span><strong>{{ d.label }}</strong><span class="muted small">{{ d.desc }}</span></span>
+      </label>
+      {% else %}
+      <p class="muted">Belum ada sampel contoh (lab/demo_samples.txt).</p>
+      {% endfor %}
+    </div>
+    {{ options("d") }}
+    <button class="btn primary big" type="submit">Analisis sampel ini</button>
+  </form>
+</section>
+
+<section class="how">
+  <h2>Apa yang terjadi setelah Anda menekan tombol</h2>
+  <ol class="steps5">
+    <li><span class="n">1</span><strong>Amankan bukti</strong><span>Sidik jari file (hash) dicatat. Yang dianalisis hanya salinannya, dan setiap langkah dicatat di buku catatan yang tidak bisa diubah diam-diam.</span></li>
+    <li><span class="n">2</span><strong>Bedah isi file</strong><span>Tanpa dijalankan: izin yang diminta, alamat server, token rahasia, dan kode tersembunyi.</span></li>
+    <li><span class="n">3</span><strong>Jalankan di sandbox</strong><span>Dipasang di HP virtual. Semua koneksinya dibelokkan ke server palsu, jadi tidak ada yang sampai ke penjahat. Setiap aksi aplikasi direkam.</span></li>
+    <li><span class="n">4</span><strong>Kumpulkan temuan</strong><span>Hasil langkah 2 dan 3 digabung menjadi daftar indikator berbahaya, beserta tanda pengenal (YARA) untuk mendeteksi aplikasi ini lagi.</span></li>
+    <li><span class="n">5</span><strong>Laporan</strong><span>Ringkasan yang mudah dibaca, dan setiap temuan bisa ditelusuri ke buktinya.</span></li>
+  </ol>
+</section>
+
+{% if cases %}
+<section>
+  <div class="sec-head"><h2>Analisis terakhir</h2><a href="{{ url_for('cases') }}">Lihat semua →</a></div>
+  {{ case_cards(cases) }}
+</section>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='index.js') }}"></script>{% endblock %}

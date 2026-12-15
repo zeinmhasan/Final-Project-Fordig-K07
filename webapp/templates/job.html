@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}Menganalisis {{ job.label }} · APK Triage Sandbox{% endblock %}
+{% block content %}
+<section class="job-head">
+  <div>
+    <p class="eyebrow" id="job-status">Menyiapkan…</p>
+    <h1 class="break">{{ job.label }}</h1>
+    <p class="muted small mono" id="job-sha">{{ job.sha256 or '' }}</p>
+  </div>
+  <div class="clock"><span id="elapsed">0:00</span><span class="muted small">berjalan</span></div>
+</section>
+
+<div class="banner err hidden" id="job-error" role="alert"></div>
+<div class="banner info hidden" id="job-existing">
+  File ini sudah pernah dianalisis. <a id="existing-link" href="#">Lihat hasilnya</a>, atau kembali ke beranda dan
+  centang <em>analisis ulang</em> untuk menjalankannya lagi.
+</div>
+
+<ol class="pipeline" id="pipeline">
+  <li data-stage="protect"><span class="dot"></span><strong>Amankan bukti</strong><span class="sub">hash &amp; catatan custody</span></li>
+  <li data-stage="collect"><span class="dot"></span><strong>Bedah isi file</strong><span class="sub">analisis statis</span></li>
+  <li data-stage="extract"><span class="dot"></span><strong>Jalankan di sandbox</strong><span class="sub">HP virtual terisolasi</span></li>
+  <li data-stage="detect"><span class="dot"></span><strong>Kumpulkan temuan</strong><span class="sub">indikator &amp; YARA</span></li>
+  <li data-stage="report"><span class="dot"></span><strong>Laporan</strong><span class="sub">verifikasi &amp; PDF</span></li>
+</ol>
+
+<div class="done-box hidden" id="done-box">
+  <div>
+    <strong>Analisis selesai.</strong>
+    <span id="done-msg" class="muted"></span>
+  </div>
+  <a class="btn primary big" id="done-link" href="#">Lihat hasil</a>
+</div>
+
+<div class="grid2">
+  <section class="panel">
+    <h2>Di dalam sandbox</h2>
+    <div class="sandbox-diagram" aria-label="Diagram sandbox">
+      <div class="sd-node phone"><span class="sd-ico" aria-hidden="true"></span><strong>HP virtual</strong><span class="muted small">aplikasi dijalankan di sini</span></div>
+      <div class="sd-arrow" aria-hidden="true"></div>
+      <div class="sd-node trap"><strong>Server palsu</strong><span class="muted small">menjawab &amp; merekam semua permintaan</span>
+        <div class="sd-counters">
+          <div><span class="big-num" id="c-dns">0</span><span class="small">pencarian alamat</span></div>
+          <div><span class="big-num" id="c-http">0</span><span class="small">permintaan web</span></div>
+        </div>
+      </div>
+      <div class="sd-wall" aria-hidden="true"><span>×</span></div>
+      <div class="sd-node net"><strong>Internet asli</strong><span class="muted small">jalur diblokir firewall</span></div>
+    </div>
+
+    <div class="observe hidden" id="observe">
+      <div class="bar"><div class="bar-fill" id="observe-fill"></div></div>
+      <span id="observe-text" class="small"></span>
+    </div>
+
+    <h3>Langkah di HP virtual</h3>
+    <ul class="checklist" id="worker-steps"><li class="muted">Menunggu tahap sandbox…</li></ul>
+  </section>
+
+  <section class="panel">
+    <h2>Apa yang sedang dilakukan aplikasi</h2>
+    <div class="chips" id="action-counts"></div>
+    <ul class="feed" id="feed"><li class="muted">Belum ada aksi yang terekam.</li></ul>
+
+    <h3>Server yang dicari aplikasi</h3>
+    <p class="muted small">Abu-abu = layanan bawaan Android/Google (latar belakang, bukan dari aplikasi).</p>
+    <ul class="dnslist" id="dnslist"><li class="muted">Belum ada.</li></ul>
+  </section>
+</div>
+
+<details class="panel techlog">
+  <summary>Log teknis</summary>
+  <pre id="log"></pre>
+</details>
+
+<script type="application/json" id="job-data">{{ {"id": job.id}|tojson }}</script>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='job.js') }}"></script>{% endblock %}

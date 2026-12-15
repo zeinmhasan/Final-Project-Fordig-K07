@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}APK Triage Sandbox{% endblock %}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%231d3557'/%3E%3Cpath d='M4 8h8M8 4v8' stroke='%23fff' stroke-width='2'/%3E%3C/svg%3E">
+</head>
+<body class="{% block body_class %}{% endblock %}">
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="{{ url_for('index') }}">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span>APK Triage Sandbox</span>
+    </a>
+    <nav>
+      <a href="{{ url_for('index') }}">Analisis baru</a>
+      <a href="{{ url_for('cases') }}">Riwayat</a>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+{% block content %}{% endblock %}
+</main>
+<footer class="foot">
+  <div class="wrap">Berjalan lokal di laptop ini. Sampel dijalankan di HP virtual yang jaringannya terkurung; tidak ada koneksi ke server asli.</div>
+</footer>
+{% block scripts %}{% endblock %}
+</body>
+</html>

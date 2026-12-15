@@ -1,0 +1,164 @@
+{% extends "base.html" %}
+{% from "_macros.html" import sev %}
+{% block title %}{{ v.verdict.title }}: {{ v.sample.package }} · APK Triage Sandbox{% endblock %}
+{% block content %}
+{% set s = v.sample %}
+{% if note == 'existing' %}
+<div class="banner info">Hasil ini dari analisis sebelumnya. Untuk menjalankan ulang, pilih file yang sama di beranda dan centang <em>analisis ulang</em>.</div>
+{% endif %}
+
+<section class="verdict v-{{ v.verdict.level }}">
+  <div class="verdict-main">
+    <p class="eyebrow">Kesimpulan</p>
+    <h1>{{ v.verdict.title }}</h1>
+    <p>{{ v.verdict.text }}</p>
+    {% if v.verdict.partial %}<p class="partial">{{ v.verdict.partial }}</p>{% endif %}
+  </div>
+  <dl class="verdict-id">
+    <dt>Aplikasi</dt><dd class="break">{{ s.package }}{% if s.version %} <span class="muted">v{{ s.version }}</span>{% endif %}</dd>
+    <dt>File</dt><dd class="break">{{ s.file_name }}</dd>
+    <dt>SHA-256</dt><dd class="mono small break">{{ s.sha256 }}</dd>
+    {% if v.mb and v.mb.signature %}<dt>MalwareBazaar</dt><dd>keluarga <strong>{{ v.mb.signature }}</strong>{% if v.mb.first_seen %} <span class="muted small">· pertama dilaporkan {{ v.mb.first_seen[:10] }}</span>{% endif %}<br><span class="muted small">sumber eksternal, bukan hasil analisis alat ini</span></dd>{% endif %}
+  </dl>
+</section>
+
+<section class="counts">
+  <div class="count c-high"><span class="big-num">{{ v.sev.high }}</span><span>temuan risiko tinggi</span></div>
+  <div class="count c-medium"><span class="big-num">{{ v.sev.medium }}</span><span>risiko sedang</span></div>
+  <div class="count c-low"><span class="big-num">{{ v.sev.low }}</span><span>risiko rendah</span></div>
+  <div class="count c-ok"><span class="big-num">{{ v.proof.upstream_blocked if v.proof.upstream_blocked is not none else '–' }}</span><span>koneksi yang tembus ke internet</span></div>
+  <div class="actions">
+    {% if v.has_report %}<a class="btn" href="{{ url_for('case_file', sha=v.case_id, name='report.html') }}" target="_blank" rel="noopener">Laporan teknis lengkap</a>{% endif %}
+    {% if v.has_pdf %}<a class="btn" href="{{ url_for('case_file', sha=v.case_id, name='report.pdf') }}" target="_blank" rel="noopener">PDF</a>{% endif %}
+  </div>
+</section>
+
+<section class="panel">
+  <h2>Ringkasan</h2>
+  <ul class="summary">{% for line in v.summary_lines %}<li>{{ line }}</li>{% endfor %}</ul>
+</section>
+
+{% if v.groups %}
+<section>
+  <h2>Apa yang bisa dilakukan aplikasi ini</h2>
+  <div class="beh-groups">
+    {% for g in v.groups %}
+    <div class="beh-group g-{{ g.cat }}">
+      <h3>{{ g.label }}</h3>
+      {% for b in g.entries %}
+      <article class="beh sev-border-{{ b.severity }}">
+        <header><strong>{{ b.name }}</strong>{{ sev(b.severity) }}</header>
+        <p>{{ b.explain }}</p>
+        <p class="tag {{ 'seen' if b.seen_running else 'static' }}">{{ 'Terlihat saat aplikasi dijalankan' if b.seen_running else 'Ditemukan di isi file (izin/kode)' }}</p>
+      </article>
+      {% endfor %}
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+<section class="panel">
+  <h2>Ke mana aplikasi mencoba mengirim data</h2>
+  {% if v.destinations %}
+  <p class="muted">Semua koneksi ini ditangkap server palsu di sandbox. Tidak ada yang sampai ke server aslinya.</p>
+  <div id="flowmap" class="flowmap" aria-label="Peta tujuan jaringan"></div>
+  <table class="tbl dest">
+    <thead><tr><th>Tujuan</th><th>Risiko</th><th>Bagaimana diketahui</th><th>Alasan</th></tr></thead>
+    <tbody>
+    {% for d in v.destinations %}
+      <tr>
+        <td class="break"><strong>{{ d.host }}</strong>
+          {% for u in d.urls %}<div class="mono small muted break">{{ u }}</div>{% endfor %}</td>
+        <td>{{ sev(d.severity) }}</td>
+        <td class="small">{% if d.observed %}dihubungi saat dijalankan{% elif d.hidden %}di dalam kode tersembunyi{% else %}tertanam di isi file{% endif %}
+          {% if d.attribution == 'app' %}<span class="attr a-app">dari aplikasi</span>{% elif d.attribution == 'unattributed' %}<span class="attr a-un">muncul setelah aplikasi jalan</span>{% endif %}</td>
+        <td class="small">{{ d.reason }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">Tidak ada tujuan jaringan berisiko yang ditemukan.</p>
+  {% endif %}
+  {% if v.background_count %}<p class="muted small">{{ v.background_count }} tujuan lain adalah trafik bawaan Android/Google (bukan dari aplikasi) dan dipisahkan.</p>{% endif %}
+</section>
+
+{% if v.payloads or v.secrets %}
+<div class="grid2">
+  {% if v.payloads %}
+  <section class="panel">
+    <h2>Kode tersembunyi yang dibuka saat berjalan</h2>
+    <p>Aplikasi membawa kode terenkripsi dan baru membukanya setelah dijalankan. Sandbox berhasil menyalinnya sebelum disembunyikan lagi.</p>
+    <ul class="plain">{% for p in v.payloads %}<li><span class="kind">{{ p.kind or 'file' }}</span> <span class="mono small break">{{ p.sha256 }}</span> <span class="muted small">{{ p.size }} byte</span></li>{% endfor %}</ul>
+  </section>
+  {% endif %}
+  {% if v.secrets %}
+  <section class="panel">
+    <h2>Kunci rahasia yang tertanam</h2>
+    <p>Token atau kunci akses milik pembuat aplikasi. Bisa dipakai penyidik untuk melacak atau mematikan server/bot pelaku.</p>
+    <ul class="plain">{% for i in v.secrets %}<li><span class="mono small break">{{ i.value }}</span><br><span class="muted small">{{ i.reason }}</span></li>{% endfor %}</ul>
+  </section>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if v.permissions %}
+<section class="panel">
+  <h2>Izin berbahaya yang diminta</h2>
+  <div class="chips">{% for p in v.permissions %}<span class="chip warn" title="{{ p.name }}">{{ p.text }}</span>{% endfor %}</div>
+  {% if v.other_permission_count %}<p class="muted small">+ {{ v.other_permission_count }} izin biasa lainnya.</p>{% endif %}
+</section>
+{% endif %}
+
+{% if v.timeline.points %}
+<section class="panel">
+  <h2>Urutan kejadian</h2>
+  <p class="muted small">Waktu dalam detik sejak aplikasi dijalankan. Arahkan kursor ke titik untuk melihat detail. Semua waktu UTC.</p>
+  <div id="timeline" class="timeline"></div>
+  <div id="tl-detail" class="tl-detail muted small">Pilih titik pada grafik.</div>
+</section>
+{% endif %}
+
+<section>
+  <h2>Kenapa hasil ini bisa dipercaya</h2>
+  <div class="proof">
+    <article class="panel {{ 'good' if v.proof.integrity else 'bad' }}">
+      <h3>Bukti tidak berubah</h3>
+      <p>{% if v.proof.integrity %}Sidik jari (hash) file sebelum dan sesudah analisis <strong>sama persis</strong>. Analisis hanya memakai salinan.{% else %}Hash file sebelum dan sesudah analisis <strong>berbeda</strong>. Hasil harus diperiksa ulang.{% endif %}</p>
+      <p class="mono small break">SHA-256 {{ v.proof.sha256 }}<br>MD5 {{ v.proof.md5 }}</p>
+    </article>
+    <article class="panel {{ 'good' if v.proof.chain_ok else 'bad' }}">
+      <h3>Catatan custody utuh</h3>
+      <p>{{ v.proof.chain_entries }} langkah tercatat berurutan. Setiap catatan mengunci catatan sebelumnya dengan hash, jadi kalau ada yang diubah, rantainya putus.</p>
+      <p class="small">{{ v.proof.chain_msg }}</p>
+    </article>
+    <article class="panel {{ 'good' if v.proof.isolation_status == 'pass' else 'bad' if v.proof.isolation_status == 'fail' else '' }}">
+      <h3>Sandbox benar-benar terisolasi</h3>
+      {% if v.proof.tests %}
+      <p>Sebelum aplikasi dijalankan, isolasi diuji otomatis: <strong>{{ v.proof.tests|selectattr('pass')|list|length }}/{{ v.proof.tests|length }} lulus</strong>.</p>
+      <ul class="tests">{% for t in v.proof.tests %}<li class="{{ 'ok' if t.pass else 'no' }}">{{ t.friendly }}</li>{% endfor %}</ul>
+      {% else %}
+      <p>{{ v.proof.isolation_reason or v.proof.isolation_label or 'Aplikasi tidak dijalankan, jadi tidak ada trafik.' }}</p>
+      {% endif %}
+    </article>
+  </div>
+</section>
+
+<section class="panel">
+  <h2>Langkah analisis</h2>
+  <ul class="stepstat">
+    {% for st in v.steps %}<li class="st-{{ st.status }}"><strong>{{ {'protect_intake': 'Amankan bukti', 'collect': 'Bedah isi file', 'extract': 'Jalankan di sandbox', 'detect_iocs': 'Kumpulkan temuan', 'detect_yara': 'Buat aturan YARA', 'report': 'Laporan'}.get(st.name, st.name) }}</strong>
+      <span>{{ {'ok': 'berhasil', 'error': 'gagal', 'skipped': 'dilewati', 'fixture': 'data contoh', 'not_implemented': 'belum ada'}.get(st.status, st.status) }}</span>
+      {% if st.status == 'error' and st.message %}<span class="small muted break">{{ st.message }}</span>{% endif %}</li>{% endfor %}
+  </ul>
+  <p class="small">Unduh data mentah:
+    <a href="{{ url_for('case_file', sha=v.case_id, name='iocs.json') }}">iocs.json</a> ·
+    <a href="{{ url_for('case_file', sha=v.case_id, name='rules.yar') }}">rules.yar</a> ·
+    <a href="{{ url_for('case_file', sha=v.case_id, name='custody.jsonl') }}">custody.jsonl</a> ·
+    <a href="{{ url_for('case_file', sha=v.case_id, name='static.json') }}">static.json</a></p>
+</section>
+
+<script type="application/json" id="case-data">{{ {"destinations": v.destinations, "timeline": v.timeline, "package": s.package}|tojson }}</script>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='case.js') }}"></script>{% endblock %}

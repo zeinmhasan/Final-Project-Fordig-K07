@@ -9,6 +9,24 @@ Demo memakai backend sandbox `wsl` (lihat [lab/SETUP_LAB.md](lab/SETUP_LAB.md) b
 cd /mnt/c/<lokasi>/Final-Project-Fordig-K07   # folder clone repo ini
 ```
 
+## Tampilan web (disarankan untuk penonton awam)
+
+```bash
+bash lab/scripts/demo.sh web          # lalu buka http://localhost:8765 di browser Windows
+```
+
+- **Beranda:** unggah APK/zip, masukkan hash (MD5/SHA-1/SHA-256; diunduh otomatis dari MalwareBazaar kalau belum
+  ada di lab), atau pilih sampel contoh.
+- **Halaman progres:** 5 modul menyala bergantian, penghitung permintaan yang ditangkap server palsu, langkah di HP
+  virtual, hitung mundur pengamatan, dan aksi aplikasi secara live (misalnya "Membuka koneksi ke 217.8.117.30:80").
+- **Halaman hasil:** kesimpulan (Berbahaya / Perlu diwaspadai / Tidak ditemukan indikasi), penjelasan tiap perilaku
+  dalam bahasa awam, peta ke mana data mau dikirim, urutan kejadian, dan "Kenapa hasil ini bisa dipercaya"
+  (hash, custody, uji isolasi). Laporan teknis lengkap dan PDF tetap bisa dibuka dari halaman ini.
+- Server hanya bisa dibuka dari laptop ini (127.0.0.1). File APK/payload tidak pernah bisa diunduh lewat web.
+- Hanya satu analisis berjalan pada satu waktu; permintaan berikutnya masuk antrean. Jangan menjalankan
+  `demo.sh run` dari terminal bersamaan dengan analisis dari web.
+- Analisis ulang file yang sama tidak menghapus hasil lama: folder kasus lama dipindah ke `~/fp-lab/cases-archive`.
+
 ## H-1 (sehari sebelum)
 
 - [ ] `git pull`, lalu `~/fp-lab/venv/bin/python -m pytest -q`: semua tes lulus
@@ -24,6 +42,7 @@ cd /mnt/c/<lokasi>/Final-Project-Fordig-K07   # folder clone repo ini
 - [ ] Laptop dicolok ke listrik dan mode hemat daya dimatikan (emulator berat)
 - [ ] Tutup aplikasi berat lain (Docker, game, browser dengan banyak tab)
 - [ ] `bash lab/scripts/demo.sh check` sekali lagi
+- [ ] Jalankan `bash lab/scripts/demo.sh web` di terminal terpisah dan buka http://localhost:8765
 - [ ] Siapkan 2 jendela: terminal WSL (font besar) dan browser kosong
 - [ ] Wi-Fi boleh tetap nyala: sandbox tidak butuh internet, dan isolasinya justru diuji saat internet tersedia
 
