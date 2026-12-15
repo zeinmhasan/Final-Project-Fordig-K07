@@ -409,6 +409,14 @@ def _read_jsonl(path: Path, since: str | None, key: str) -> list[dict]:
     return out
 
 
+def _read_har(path: Path, since: str | None) -> list[dict]:
+    try:
+        entries = json.loads(path.read_text(encoding="utf-8", errors="replace"))["log"]["entries"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    return [e for e in entries if isinstance(e, dict) and not (since and str(e.get("startedDateTime", "")) < since)]
+
+
 def friendly_hook(h: dict) -> tuple[str, str] | None:
     """(kategori_tampilan, kalimat) untuk satu hook Frida; None = terlalu teknis untuk feed."""
     cat, api, args = h.get("category"), h.get("api") or "", h.get("args") or {}
@@ -477,11 +485,17 @@ def live_status(job: Job) -> dict:
         out["observe"] = {"seconds": job.seconds,
                           "remaining": max(0, int(job.seconds - (time.time() - job.observe_from)))}
 
-    # trafik yang ditangkap sandbox (file live lab; hanya sejak job mulai)
-    if job.stage in ("extract",) or job.status == "running":
-        since = job.started_utc
-        dns = _read_jsonl(RUN / "dns.jsonl", since, "ts_utc")
-        http = _read_jsonl(RUN / "flows.jsonl", since, "startedDateTime")
+    # trafik yang ditangkap sandbox, hanya sejak job mulai: selama berjalan dari file live lab,
+    # setelah selesai dari bukti kasus (dns.log, flows.har) agar angkanya tidak kembali ke 0
+    traffic = None
+    since = job.started_utc
+    if job.status == "running":
+        traffic = (_read_jsonl(RUN / "dns.jsonl", since, "ts_utc"),
+                   _read_jsonl(RUN / "flows.jsonl", since, "startedDateTime"))
+    elif job.status in ("done", "error") and (d / "dns.log").is_file():
+        traffic = (_read_jsonl(d / "dns.log", since, "ts_utc"), _read_har(d / "flows.har", since))
+    if traffic is not None:
+        dns, http = traffic
         out["dns"]["total"] = len(dns)
         seen, recent = set(), []
         for q in reversed(dns):

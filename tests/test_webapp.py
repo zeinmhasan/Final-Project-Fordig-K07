@@ -187,6 +187,25 @@ def test_live_status_reads_worker_and_hooks(env):
     assert live["action_counts"] == {"jaringan": 1, "sms": 1}
 
 
+def test_live_status_traffic_after_done_comes_from_case(env):
+    # setelah job selesai, file live lab sudah tidak relevan: angka DNS/HTTP diambil dari bukti kasus
+    case = env["case"]
+    dns = [{"ts_utc": "2026-12-13T09:59:00Z", "query": "lama.example"},          # sebelum job mulai: diabaikan
+           {"ts_utc": "2026-12-13T10:00:05.100Z", "query": "c2.example"},
+           {"ts_utc": "2026-12-13T10:00:06.200Z", "query": "c2.example"}]
+    (case / "dns.log").write_text("\n".join(json.dumps(x) for x in dns), encoding="utf-8")
+    har = {"log": {"entries": [{"startedDateTime": "2026-12-13T10:00:07.000Z",
+                                "request": {"url": "http://c2.example/poll.php"}}]}}
+    (case / "flows.har").write_text(json.dumps(har), encoding="utf-8")
+    job = core.Job(id="j", label="x", source="upload", sha256=env["sha"], status="done", stage="report",
+                   started_utc="2026-12-13T10:00:00Z")
+    live = core.live_status(job)
+    assert live["dns"]["total"] == 2 and [r["name"] for r in live["dns"]["recent"]] == ["c2.example"]
+    assert live["http"]["total"] == 1 and live["http"]["recent"][0]["url"] == "http://c2.example/poll.php"
+    (case / "flows.har").write_text("rusak", encoding="utf-8")
+    assert core.live_status(job)["http"]["total"] == 0
+
+
 def test_friendly_mapping():
     assert friendly.explain_behaviour("Mencegat SMS masuk (misalnya OTP)")[0] == "sms"
     assert friendly.explain_behaviour("Memakai Telegram Bot API (kanal eksfiltrasi umum)")[0] == "kirim"
