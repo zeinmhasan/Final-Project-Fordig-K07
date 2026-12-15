@@ -440,10 +440,10 @@ Urutan tahap pengerjaan. Waktunya fleksibel: tahap berikutnya boleh dimulai begi
 
 | Modul | Pemegang | Status | Terakhir Diperbarui | Next Step |
 |---|---|---|---|---|
-| 1 Collect | A | ⬜ Belum mulai (stub siap) | 2026-12-11 | Implementasi `static_scanner.run()`, cek dengan validator kontrak |
+| 1 Collect | A | ✅ Selesai (DoD terpenuhi) | 2026-12-15 | `static.json` sesuai kontrak §4.1 (permission + flag dangerous, URL/domain/IP + evidence, secret termasuk token bot Telegram, sertifikat); APK dengan manifest dirusak tetap dipindai string-nya. Diuji di 4 malware + 2 APK bersih |
 | 2 Protect | C | ✅ Selesai (DoD terpenuhi) | 2026-12-13 | Intake (APK & zip AES MalwareBazaar), verifikasi hash awal = akhir, hash semua output, custody chain berantai. Diuji dengan sampel malware asli |
 | 3 Extract + Lab | B | ✅ Selesai (DoD terpenuhi) | 2026-12-13 | Dua backend (`SANDBOX_BACKEND=avd` untuk emulator di Windows, `wsl` untuk namespace WSL2), keduanya fail-closed dengan uji isolasi dari dalam sandbox sebelum sampel dipasang (`isolation.json`). Diuji: APK bersih (avd, cold boot tanpa snapshot) & malware Cerberus (wsl). Sisa: integrasi dengan Modul A |
-| 4 Detect | A | ⬜ Belum mulai (stub siap) | 2026-12-11 | Kembangkan dengan `tests/fixtures/` tanpa menunggu modul 3 |
+| 4 Detect | A | ✅ Selesai (DoD terpenuhi) | 2026-12-15 | `iocs.json` & `rules.yar` sesuai kontrak; C2 yang dihubungi = high, APK bersih 0 high, fallback BadPack dari `device_package.json`, atribusi `app`/`background`/`unattributed`, YARA dari payload yang di-dump. Tes `tests/test_peran_a.py` |
 | 5 Report | C | ✅ Selesai (DoD terpenuhi) | 2026-12-13 | HTML + PDF (juga dari WSL), uji isolasi, atribusi trafik, payload tersembunyi (DEX/JAR), permission dari perangkat. Diuji dengan APK bersih & malware asli. Sisa: tampilkan output Modul A begitu tersedia |
 | `triage.py` | C | ✅ Selesai (DoD terpenuhi) | 2026-12-13 | Pipeline protect → collect → extract → detect → verifikasi → report → hash output; modul yang belum ada ditandai, pipeline tetap jalan. Sisa: uji ulang setelah Modul A masuk |
 
@@ -468,6 +468,25 @@ Legenda status: ⬜ Belum mulai · 🟨 Dikerjakan · 🟦 Menunggu modul lain �
 ```
 
 <!-- ==== TULIS ENTRI BARU DI BAWAH GARIS INI ==== -->
+
+### [2026-12-15 20:00 WIB] zeinmhasan | Modul 1 Collect + 4 Detect (ambil alih Peran A) + tampilan web
+**Dikerjakan:**
+- Revisi Peran A di `main` (`932b7fb`) melanggar kontrak sehingga pipeline rusak: `static_scanner.run(case_dir)` tidak cocok dengan `triage.py` (collect selalu `TypeError`), format `static.json` & `behaviours[]` tanpa `name` (report crash `KeyError: 'name'`), format evidence `hooks.log#line:N`, bukti dari `hooks.log` (`args`) tidak terbaca, pola token bot Telegram hilang. Karena waktu demo sudah dekat, modul diganti dengan implementasi yang sesuai kontrak dan sudah diuji
+- `static_scanner.py` + `patterns.py`, `indicator_builder.py`, `yara_gen.py`, `tests/test_peran_a.py`
+- Tampilan web untuk orang awam (`webapp/`, `bash lab/scripts/demo.sh web`): input file/hash/sampel contoh, progres live, kesimpulan dalam bahasa awam, peta tujuan data, timeline, bukti integritas
+**Hasil / Bukti:**
+- Uji pipeline penuh (analisis dinamis 60 detik, backend `wsl`) pada 6 sampel; semua langkah `ok`, `contracts` OK, integritas & custody utuh:
+  - Cerberus: C2 `217.8.117.30` **high** (menerima POST), payload JAR di-dump, izin SMS high
+  - IRATA: C2 `rn.sortv3s9hcjlfag9n.shop` **high**, permission dibaca dari parser Android (manifest dirusak)
+  - BankBot: package & permission dari perangkat, payload DEX di-dump, kanal Telegram/Pastebin di payload
+  - SmsSpy (tanpa `classes.dex`): 3 token bot Telegram **high** dari analisis statis
+  - Binary Eye & F-Droid (bersih): **0 high**
+- `pytest` → 89 passed; analisis live lewat web (sampel contoh) selesai, kelima tahap `ok`
+- Perbaikan Extract: langkah opsional `quiet_background` tidak lagi menggagalkan analisis saat emulator lambat (timeout `pm uninstall`), dan worker yang berhenti sebelum sampel dipasang sekarang dilaporkan error (bukan `ok` berisi trafik latar OS)
+**Masalah / Blocker:**
+- Tidak ada
+**Next Step:**
+- Gladi demo dengan sampel baru dari MalwareBazaar
 
 ### [2026-12-13 23:20 WIB]  wscregar | **Peran A: Static & Detection**
 - **Selesai (Implementasi Modul 1 & Modul 4)**:
