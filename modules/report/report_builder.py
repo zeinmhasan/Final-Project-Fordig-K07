@@ -359,6 +359,7 @@ def build_context(case_dir: Path) -> dict:
         },
         "fixture_steps": [k for k, v in steps.items() if v.get("status") == "fixture"],
         "steps": steps,
+        "finished_utc": summary.get("finished_utc"),
         "summary_lines": _executive_summary(static, iocs, isolation, payloads, device_pkg, dangerous_perms),
         "static": static,
         "dangerous_permissions": dangerous_perms,

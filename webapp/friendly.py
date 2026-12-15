@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from modules.report.report_builder import build_context
+from modules.report.report_builder import _parse_ts, build_context
 
 # kata kunci nama perilaku (dari Detect) -> (ikon, penjelasan awam)
 _EXPLAIN = [
@@ -160,6 +160,11 @@ _INTERESTING_HOOKS = {"sms", "contacts", "device_id", "location", "dex_load", "e
 def timeline_points(ctx: dict) -> dict:
     """Titik-titik timeline untuk grafik: detik relatif terhadap saat sampel dijalankan."""
     events = [e for e in ctx["timeline"] if e.get("dt")]
+    # Grafik hanya menampilkan jendela analisis. Entri custody sesudahnya (mis. laporan dibuat ulang)
+    # tetap ada di custody log dan tabel laporan, tetapi akan menarik sumbu waktu berjam-jam ke kanan.
+    end = _parse_ts(ctx.get("finished_utc"))
+    if end:
+        events = [e for e in events if e["dt"] <= end]
     if not events:
         return {"points": [], "lanes": []}
     start = next((e["dt"] for e in events if e.get("kind") == "start"), None)
