@@ -1,784 +1,519 @@
-"""Modul 4: Detect / IOC & Behaviour Builder (Peran A).
+"""Modul 4: Detect / Indicator Builder (Peran A).
 
-Kontrak output: iocs.json (§4.5)
-Input: static.json + hooks.log + dns.log + flows.har + dynamic/device_package.json + isolation.json
+Menggabungkan temuan statis (static.json) dan dinamis (hooks.log, dns.log, flows.har)
+menjadi iocs.json (kontrak §4.5): daftar IOC + daftar perilaku, masing-masing dengan
+tingkat risiko, alasan, dan bukti yang menunjuk ke file + baris/lokasi.
+
+Tetap jalan kalau output dinamis tidak ada (mode --static-only).
+
+Cek output:
+    python -m modules.common.contracts cases/<sha256>/iocs.json
 """
 from __future__ import annotations
 
 import ipaddress
 import json
-import math
-from datetime import datetime, timezone
+from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
-from typing import Any
-from urllib.parse import urlparse
 
-from modules.common.custody import log_custody
+from modules.collect import patterns as P
+from modules.common.custody import log_custody, read_custody, utc_now
 
-_SUSPICIOUS_TLDS = {
-    "shop", "top", "xyz", "icu", "cyou", "buzz", "cfd", "sbs", "click",
-    "link", "live", "store", "fun", "monster", "rest", "bar", "fit",
-    "work", "party", "racing", "date", "faith", "review", "stream",
-    "download", "gdn", "men", "mom", "bid", "loan", "win", "pw", "cc",
-    "ws", "su", "tk", "ml", "ga", "cf", "gq", "club", "online", "site",
-    "website", "space", "tech", "vip", "pro", "mobi", "biz", "info",
-}
-
-_BENIGN_SERVICE_SUFFIXES = (
-    "google.com",
-    "googleapis.com",
-    "gstatic.com",
-    "googleusercontent.com",
-    "googlevideo.com",
-    "googletagmanager.com",
-    "google-analytics.com",
-    "app-measurement.com",
-    "firebaseio.com",
-    "firebase.com",
-    "firebaseapp.com",
-    "crashlytics.com",
-    "android.com",
-    "gvt1.com",
-    "gvt2.com",
-    "gvt3.com",
-    "ggpht.com",
-    "youtube.com",
-    "ytimg.com",
-    "doubleclick.net",
-    "googlesyndication.com",
-    "admob.com",
-    "cloudflare.com",
-    "cloudflare-dns.com",
-    "fastly.net",
-    "akamai.net",
-    "akamaized.net",
-    "edgekey.net",
-    "cloudfront.net",
-    "amazonaws.com",
-    "azureedge.net",
-    "msecnd.net",
-    "jsdelivr.net",
-    "unpkg.com",
-    "github.com",
-    "githubusercontent.com",
-    "f-droid.org",
-    "sentry.io",
-    "facebook.com",
-    "fbcdn.net",
-    "appsflyer.com",
-    "adjust.com",
-    "branch.io",
-    "onesignal.com",
-)
-
-_OS_BACKGROUND_HOSTS = {
-    "connectivitycheck.gstatic.com",
-    "clients1.google.com",
-    "clients2.google.com",
-    "clients3.google.com",
-    "clients4.google.com",
-    "clients5.google.com",
-    "clients6.google.com",
-    "android.clients.google.com",
-    "play.googleapis.com",
-    "mtalk.google.com",
-    "www.googleapis.com",
-    "fonts.googleapis.com",
-    "fonts.gstatic.com",
-    "time.android.com",
-    "time.google.com",
-    "pool.ntp.org",
-    "android.pool.ntp.org",
-    "app-measurement.com",
-    "firebaselogging-pa.googleapis.com",
-    "safebrowsing.googleapis.com",
-    "update.googleapis.com",
-    "ota.googlezip.net",
-}
-
-_PERMISSION_DESCRIPTIONS: dict[str, str] = {
-    "android.permission.BIND_ACCESSIBILITY_SERVICE": "Dapat membaca layar dan menyimulasikan klik pengguna (Accessibility)",
-    "android.permission.BIND_DEVICE_ADMIN": "Dapat meminta hak administrator perangkat untuk mencegah penghapusan",
-    "android.permission.BIND_VPN_SERVICE": "Dapat menyadap atau mengarahkan ulang seluruh lalu lintas jaringan VPN",
-    "android.permission.SYSTEM_ALERT_WINDOW": "Dapat menampilkan jendela overlay di atas aplikasi lain",
-    "android.permission.REQUEST_INSTALL_PACKAGES": "Dapat meminta pemasangan paket APK tambahan",
-    "android.permission.RECEIVE_BOOT_COMPLETED": "Dapat berjalan otomatis saat perangkat dinyalakan ulang",
-    "android.permission.READ_SMS": "Dapat membaca pesan SMS masuk (risiko pencurian OTP)",
-    "android.permission.RECEIVE_SMS": "Dapat mencegat SMS masuk secara real-time",
-    "android.permission.SEND_SMS": "Dapat mengirim pesan SMS berbayar atau menyebar tautan",
-    "android.permission.READ_CONTACTS": "Dapat membaca daftar kontak pengguna",
-    "android.permission.READ_CALL_LOG": "Dapat membaca riwayat panggilan telepon",
-    "android.permission.RECORD_AUDIO": "Dapat merekam suara melalui mikrofon",
-    "android.permission.CAMERA": "Dapat mengakses kamera perangkat",
-    "android.permission.ACCESS_FINE_LOCATION": "Dapat melacak lokasi GPS presisi perangkat",
-    "android.permission.ACCESS_COARSE_LOCATION": "Dapat melacak perkiraan lokasi perangkat",
-    "android.permission.READ_EXTERNAL_STORAGE": "Dapat membaca berkas pada penyimpanan eksternal",
-    "android.permission.WRITE_EXTERNAL_STORAGE": "Dapat menulis berkas pada penyimpanan eksternal",
-    "android.permission.MANAGE_EXTERNAL_STORAGE": "Dapat mengakses seluruh berkas pada penyimpanan perangkat",
-    "android.permission.QUERY_ALL_PACKAGES": "Dapat memindai seluruh aplikasi terpasang di perangkat",
-    "android.permission.PACKAGE_USAGE_STATS": "Dapat memantau aplikasi lain yang sedang aktif",
-    "android.permission.CALL_PHONE": "Dapat melakukan panggilan telepon secara langsung",
-    "android.permission.ANSWER_PHONE_CALLS": "Dapat menjawab atau memutus panggilan telepon masuk",
-}
-
-_BULK_DOMAIN_THRESHOLD = 300
+ACTOR = "indicator_builder"
+RANK = {"low": 0, "medium": 1, "high": 2}
+PERM_EVIDENCE = ("static.json#permissions", "dynamic/device_package.json#requested_permissions")
 
 
-def _load_json(path: Path) -> dict[str, Any]:
-    if not path.is_file():
-        return {}
+# ------------------------------------------------------------------ input
+def _load_json(path: Path):
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
+        return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return None
 
 
-def _load_jsonl(path: Path) -> list[dict[str, Any]]:
+def _load_jsonl(path: Path) -> list[tuple[int, dict]]:
     if not path.is_file():
         return []
-    rows: list[dict[str, Any]] = []
-    for raw in path.read_text(encoding="utf-8", errors="ignore").splitlines():
-        line = raw.strip()
-        if not line:
-            continue
+    out = []
+    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
         try:
-            obj = json.loads(line)
-            if isinstance(obj, dict):
-                rows.append(obj)
-        except Exception:
+            obj = json.loads(line) if line.strip() else None
+        except json.JSONDecodeError:
+            obj = None
+        if isinstance(obj, dict):
+            out.append((n, obj))
+    return out
+
+
+def _strings_in(obj) -> list[str]:
+    if isinstance(obj, str):
+        return [obj]
+    if isinstance(obj, dict):
+        return [s for v in obj.values() for s in _strings_in(v)]
+    if isinstance(obj, list):
+        return [s for v in obj for s in _strings_in(v)]
+    return []
+
+
+def _is_public_ip(s: str) -> bool:
+    try:
+        return ipaddress.ip_address(s).is_global
+    except ValueError:
+        return False
+
+
+def _parse_ts(s) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+
+
+# ------------------------------------------------------------------ IOC accumulator
+@dataclass
+class _Ioc:
+    type: str
+    value: str
+    sources: set = field(default_factory=set)
+    evidence: list = field(default_factory=list)
+    severity: str = "low"
+    reasons: list = field(default_factory=list)
+    attribution: str | None = None   # app | background | unattributed (khusus IOC jaringan dinamis)
+
+    def add(self, source: str, ev: str):
+        self.sources.add(source)
+        if ev not in self.evidence:
+            self.evidence.append(ev)
+
+    def raise_to(self, sev: str, reason: str):
+        if RANK[sev] > RANK[self.severity]:
+            self.severity = sev
+        if reason not in self.reasons:
+            self.reasons.append(reason)
+
+
+class _Iocs:
+    def __init__(self):
+        self.items: dict[tuple[str, str], _Ioc] = {}
+
+    def get(self, type_: str, value: str) -> _Ioc:
+        key = (type_, value)
+        if key not in self.items:
+            self.items[key] = _Ioc(type_, value)
+        return self.items[key]
+
+    def export(self) -> list[dict]:
+        out = []
+        for ioc in self.items.values():
+            if not ioc.evidence:
+                continue
+            item = {"type": ioc.type, "value": ioc.value, "source": sorted(ioc.sources),
+                    "severity": ioc.severity, "evidence": ioc.evidence,
+                    "reason": "; ".join(ioc.reasons) or "-"}
+            if ioc.attribution:
+                item["attribution"] = ioc.attribution
+            out.append(item)
+        out.sort(key=lambda x: (-RANK[x["severity"]], x["type"], x["value"]))
+        return out
+
+
+# ------------------------------------------------------------------ behaviour rules
+# Setiap aturan: sinyal statis (permission, api_refs) dan dinamis (kategori hook / pola argumen).
+BEHAVIOUR_RULES = [
+    {"name": "Membaca SMS", "severity": "high", "perms": {"READ_SMS"},
+     "hook": lambda h: h["category"] == "sms" and "content://sms" in _argtext(h)},
+    {"name": "Mengirim SMS", "severity": "high", "perms": {"SEND_SMS"},
+     "apis": ("sendTextMessage", "sendMultipartTextMessage"),
+     "hook": lambda h: h["category"] == "sms" and "send" in h["api"].lower()},
+    {"name": "Mencegat SMS masuk (misalnya OTP)", "severity": "high", "perms": {"RECEIVE_SMS"},
+     "apis": ("createFromPdu",)},
+    {"name": "Membaca kontak", "severity": "medium", "perms": {"READ_CONTACTS"},
+     "hook": lambda h: h["category"] == "contacts"},
+    {"name": "Membaca log panggilan", "severity": "high", "perms": {"READ_CALL_LOG"},
+     "hook": lambda h: "content://call_log" in _argtext(h)},
+    {"name": "Mengambil ID perangkat / nomor telepon", "severity": "medium",
+     "perms": {"READ_PHONE_STATE", "READ_PHONE_NUMBERS"},
+     "apis": ("getDeviceId", "getImei", "getSubscriberId", "getLine1Number", "getSimSerialNumber"),
+     "hook": lambda h: h["category"] == "device_id"},
+    {"name": "Melacak lokasi", "severity": "medium",
+     "perms": {"ACCESS_FINE_LOCATION", "ACCESS_BACKGROUND_LOCATION"},
+     "hook": lambda h: h["category"] == "location"},
+    {"name": "Merekam audio", "severity": "medium", "perms": {"RECORD_AUDIO"}},
+    {"name": "Mengakses kamera", "severity": "low", "perms": {"CAMERA"}},
+    {"name": "Menyalahgunakan Accessibility Service", "severity": "high", "perms": {"BIND_ACCESSIBILITY_SERVICE"},
+     "apis": ("performGlobalAction",)},
+    {"name": "Menampilkan overlay di atas aplikasi lain", "severity": "high", "perms": {"SYSTEM_ALERT_WINDOW"}},
+    {"name": "Meminta hak Device Admin", "severity": "high", "perms": {"BIND_DEVICE_ADMIN"}, "apis": ("lockNow",)},
+    {"name": "Membaca semua notifikasi (bisa mencuri OTP)", "severity": "high",
+     "perms": {"BIND_NOTIFICATION_LISTENER_SERVICE"}},
+    # wajar untuk toko aplikasi/browser: hanya izin tanpa bukti kode/runtime -> turun satu tingkat
+    {"name": "Memasang / menghapus aplikasi lain", "severity": "high", "perm_only_demote": True,
+     "perms": {"REQUEST_INSTALL_PACKAGES", "REQUEST_DELETE_PACKAGES", "INSTALL_PACKAGES", "DELETE_PACKAGES"}},
+    {"name": "Memuat kode secara dinamis", "severity": "high",
+     "apis": ("DexClassLoader.<init>", "InMemoryDexClassLoader.<init>"),
+     "hook": lambda h: h["category"] == "dex_load"},
+    {"name": "Menjalankan perintah shell", "severity": "medium", "apis": ("Runtime.exec",),
+     "hook": lambda h: h["category"] == "exec"},
+    {"name": "Berjalan otomatis saat perangkat menyala", "severity": "low", "perms": {"RECEIVE_BOOT_COMPLETED"}},
+    {"name": "Mengenkripsi / mendekripsi data", "severity": "low", "hook": lambda h: h["category"] == "crypto"},
+]
+
+
+def _argtext(h: dict) -> str:
+    return " ".join(_strings_in(h.get("args"))).lower()
+
+
+def _behaviours(static, hooks, perm_index, api_index) -> list[dict]:
+    out = []
+    for rule in BEHAVIOUR_RULES:
+        ev, basis = [], set()
+        for perm in sorted(rule.get("perms", ())):
+            if perm in perm_index:
+                ev.append(perm_index[perm])
+                basis.add("static")
+        for api_suffix in rule.get("apis", ()):
+            for api, idx in api_index.items():
+                if api.endswith(api_suffix):
+                    ev.append(f"static.json#api_refs[{idx}]")
+                    basis.add("static")
+        match = rule.get("hook")
+        if match:
+            for n, h in hooks:
+                try:
+                    if match({"category": h.get("category", ""), "api": h.get("api", ""), "args": h.get("args")}):
+                        ev.append(f"hooks.log:{n}")
+                        basis.add("dynamic")
+                except Exception:
+                    continue
+        if ev:
+            sev = rule["severity"]
+            # hanya izin yang DIMINTA tanpa bukti kode/eksekusi -> turunkan satu tingkat
+            only_perm = all(e.startswith(PERM_EVIDENCE) for e in ev)
+            if only_perm and sev == "medium":
+                sev = "low"
+            elif only_perm and sev == "high" and rule.get("perm_only_demote"):
+                sev = "medium"
+            out.append({"name": rule["name"], "severity": sev, "evidence": ev[:12],
+                        "basis": "+".join(sorted(basis)),
+                        "observed": "dynamic" in basis})
+    return out
+
+
+# ------------------------------------------------------------------ main logic
+def build(case_dir: Path) -> dict:
+    case_dir = Path(case_dir)
+    static = _load_json(case_dir / "static.json") or {}
+    hooks = _load_jsonl(case_dir / "hooks.log")
+    dns = _load_jsonl(case_dir / "dns.log")
+    har = _load_json(case_dir / "flows.har") or {}
+    har_entries = (har.get("log") or {}).get("entries") or []
+
+    iocs = _Iocs()
+    behaviours_extra: list[dict] = []
+
+    # ---- baseline: trafik sebelum sampel dijalankan berasal dari OS, bukan sampel
+    isolation = _load_json(case_dir / "isolation.json") or {}
+    start = _parse_ts(isolation.get("sample_start_utc"))
+    baseline_hosts: set[str] = set()
+    if start:
+        for _, d in dns:
+            ts = _parse_ts(d.get("ts_utc"))
+            if ts and ts < start and d.get("query"):
+                baseline_hosts.add(d["query"].lower().strip("."))
+        for e in har_entries:
+            ts = _parse_ts(e.get("startedDateTime"))
+            host = P.host_of((e.get("request") or {}).get("url") or "")
+            if ts and host and ts < start:
+                baseline_hosts.add(host)
+
+    # ---- identitas sampel
+    custody = read_custody(case_dir)
+    hash_entry = next((c for c in custody if c.get("action") == "hash_input"), {})
+    sha256 = static.get("sample", {}).get("sha256") or hash_entry.get("sha256") or case_dir.name
+    md5 = hash_entry.get("md5")
+    for t, v in (("hash", sha256), ("hash", md5)):
+        if v:
+            i = iocs.get(t, v)
+            i.add("static", "custody.jsonl#hash_input")
+            i.raise_to("low", "hash sampel (" + ("SHA-256" if len(v) == 64 else "MD5") + ")")
+
+    # ---- statis: jaringan
+    for kind, typ in (("domains", "domain"), ("urls", "url"), ("ips", "ip")):
+        for idx, item in enumerate((static.get("network") or {}).get(kind, [])):
+            iocs.get(typ, item["value"]).add("static", f"static.json#network.{kind}[{idx}]")
+
+    # ---- statis: secret
+    secret_sev = {"telegram_bot_token": "high", "discord_webhook": "high", "slack_webhook": "high",
+                  "private_key": "high", "aws_access_key": "high", "firebase_url": "medium", "jwt": "medium"}
+    for idx, s in enumerate(static.get("secrets", [])):
+        i = iocs.get("secret", s["value"])
+        i.add("static", f"static.json#secrets[{idx}]")
+        i.raise_to(secret_sev.get(s["type"], "low"), f"{s['type']} tertanam di {s.get('evidence', 'APK')}")
+
+    # ---- statis: permission
+    perm_index: dict[str, str] = {}
+    perms = [(p["name"], bool(p.get("dangerous")), f"static.json#permissions[{idx}]")
+             for idx, p in enumerate(static.get("permissions", []))]
+    perm_note = "permission berbahaya diminta di manifest"
+    device_pkg = _load_json(case_dir / "dynamic" / "device_package.json") or {}
+    if not perms and device_pkg.get("requested_permissions"):
+        # manifest tidak terbaca oleh tool statis (sengaja dirusak); pakai hasil parser Android
+        perm_note = "permission berbahaya diminta (dibaca parser Android di emulator; manifest mengecoh tool statis)"
+        perms = [(name, P.is_dangerous(name), f"dynamic/device_package.json#requested_permissions[{idx}]")
+                 for idx, name in enumerate(device_pkg["requested_permissions"])]
+    for name, dangerous, ev_ref in perms:
+        short = P.short_perm(name)
+        perm_index[short] = ev_ref
+        if dangerous:
+            sev = "high" if short in P.HIGH_RISK_PERMISSIONS else "medium" if short in {
+                "READ_CONTACTS", "RECORD_AUDIO", "ACCESS_BACKGROUND_LOCATION", "READ_PHONE_STATE",
+                "READ_PHONE_NUMBERS", "GET_ACCOUNTS", "QUERY_ALL_PACKAGES", "PACKAGE_USAGE_STATS",
+                "MANAGE_EXTERNAL_STORAGE", "WRITE_SETTINGS", "CALL_PHONE",
+                "REQUEST_INSTALL_PACKAGES", "REQUEST_DELETE_PACKAGES"} else "low"
+            i = iocs.get("permission", name)
+            i.add("static", ev_ref)
+            i.raise_to(sev, perm_note)
+    api_index = {a["api"]: idx for idx, a in enumerate(static.get("api_refs", []))}
+
+    # ---- statis: sertifikat
+    cert = static.get("certificate") or {}
+    if cert.get("sha256"):
+        i = iocs.get("certificate", cert["sha256"])
+        i.add("static", "static.json#certificate")
+        if cert.get("debug_cert"):
+            i.raise_to("medium", "APK ditandatangani sertifikat debug (bukan rilis resmi)")
+        else:
+            i.raise_to("low", f"sertifikat penandatangan: {cert.get('subject', '-')[:80]}")
+
+    # ---- dinamis: payload tersembunyi yang di-dump hooks.js saat dimuat (dynamic/dropped/*.dex)
+    worker = _load_json(case_dir / "dynamic" / "worker.json") or {}
+    payload_hosts: set[str] = set()
+    payloads = [d for d in worker.get("dropped") or [] if d.get("sha256") and d.get("file")]
+    seen_payload = set()
+    for d in payloads:
+        if d["sha256"] in seen_payload:
             continue
-    return rows
-
-
-def _extract_str_item(item: Any, keys: tuple[str, ...]) -> str:
-    if isinstance(item, str):
-        return item.strip()
-    if isinstance(item, dict):
-        for k in keys:
-            val = item.get(k)
-            if isinstance(val, str) and val.strip():
-                return val.strip()
-    return ""
-
-
-def _parse_utc(ts_str: Any) -> datetime | None:
-    if not ts_str or not isinstance(ts_str, str):
-        return None
-    cleaned = ts_str.strip()
-    if not cleaned:
-        return None
-    if cleaned.endswith("Z"):
-        cleaned = cleaned[:-1] + "+00:00"
-    try:
-        dt = datetime.fromisoformat(cleaned)
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt.astimezone(timezone.utc)
-    except ValueError:
-        return None
-
-
-def _is_ip_literal(host: str) -> bool:
-    try:
-        ipaddress.ip_address(host.strip("[]"))
-        return True
-    except ValueError:
-        return False
-
-
-def _is_internal_or_loopback_ip(host: str) -> bool:
-    try:
-        ip_obj = ipaddress.ip_address(host.strip("[]"))
-        return (
-            ip_obj.is_private
-            or ip_obj.is_loopback
-            or ip_obj.is_link_local
-            or ip_obj.is_multicast
-            or ip_obj.is_reserved
-            or ip_obj.is_unspecified
-        )
-    except ValueError:
-        return False
-
-
-def _is_benign_service_domain(host: str) -> bool:
-    h = host.strip().lower().rstrip(".")
-    if not h or _is_ip_literal(h):
-        return False
-    for suffix in _BENIGN_SERVICE_SUFFIXES:
-        if h == suffix or h.endswith("." + suffix):
-            return True
-    return False
-
-
-def _is_os_background_host(host: str) -> bool:
-    h = host.strip().lower().rstrip(".")
-    if not h:
-        return False
-    if h in _OS_BACKGROUND_HOSTS or h.endswith("-mtalk.google.com"):
-        return True
-    if h in ("10.0.2.2", "10.0.2.3", "127.0.0.1"):
-        return True
-    return False
-
-
-def _shannon_entropy(s: str) -> float:
-    if not s:
-        return 0.0
-    counts: dict[str, int] = {}
-    for ch in s:
-        counts[ch] = counts.get(ch, 0) + 1
-    length = len(s)
-    return -sum((c / length) * math.log2(c / length) for c in counts.values())
-
-
-def _is_random_looking_host(host: str) -> bool:
-    h = host.strip().lower().rstrip(".")
-    if not h or _is_ip_literal(h) or _is_benign_service_domain(h):
-        return False
-    labels = [p for p in h.split(".") if p and p != "www"]
-    if len(labels) < 2:
-        return False
-    for label in labels[:-1]:
-        clean = label.replace("-", "")
-        if len(clean) < 10:
+        seen_payload.add(d["sha256"])
+        ref = f"dynamic/{d['file']}"
+        hook_ref = f"hooks.log:{d['hooks_line']}"
+        for algo in ("sha256", "md5"):
+            i = iocs.get("hash", d[algo])
+            i.add("dynamic", ref)
+            i.add("dynamic", hook_ref)
+            i.raise_to("high", f"payload tersembunyi ({algo.upper()}) yang didekripsi dan dimuat sampel saat runtime")
+        path = case_dir / "dynamic" / d["file"]
+        if not path.is_file():
             continue
-        letters = sum(1 for c in clean if c.isalpha())
-        digits = sum(1 for c in clean if c.isdigit())
-        vowels = sum(1 for c in clean if c in "aeiou")
-        ent = _shannon_entropy(clean)
-        if letters >= 4 and digits >= 2 and ent >= 3.2:
-            return True
-        if len(clean) >= 12 and (ent >= 3.6 or (letters >= 10 and vowels / max(letters, 1) < 0.15)):
-            return True
-    return False
+        from modules.collect.static_scanner import dex_members, scan_dex_bytes
+        for _member, dex in dex_members(path.read_bytes()):     # DEX langsung, atau classes*.dex di dalam jar
+            network, secrets = scan_dex_bytes(dex, ref)
+            for kind, typ in (("domains", "domain"), ("urls", "url"), ("ips", "ip")):
+                for item in network[kind]:
+                    host = item["value"] if typ != "url" else (P.host_of(item["value"]) or "")
+                    if host in P.ANDROID_OS_NOISE:
+                        continue
+                    iocs.get(typ, item["value"]).add("dynamic", ref)
+                    payload_hosts.add(host)
+            for s in secrets:
+                i = iocs.get("secret", s["value"])
+                i.add("dynamic", ref)
+                i.raise_to(secret_sev.get(s["type"], "low"), f"{s['type']} tertanam di payload tersembunyi")
 
+    # ---- dinamis: DNS
+    for n, d in dns:
+        q = (d.get("query") or "").lower().strip(".")
+        if q and q not in P.ANDROID_OS_NOISE and not P.is_noise_domain(q):
+            iocs.get("domain", q).add("dynamic", f"dns.log:{n}")
 
-def _suspicious_c2_reasons(host: str, has_post: bool = False) -> list[str]:
-    h = host.strip().lower().rstrip(".")
-    if not h or _is_benign_service_domain(h):
-        return []
-    reasons: list[str] = []
-    if _is_ip_literal(h) and not _is_internal_or_loopback_ip(h):
-        reasons.append("alamat IP literal langsung (tanpa domain)")
-    parts = h.split(".")
-    if len(parts) >= 2 and parts[-1] in _SUSPICIOUS_TLDS:
-        reasons.append(f"TLD berisiko/murah (.{parts[-1]})")
-    if _is_random_looking_host(h):
-        reasons.append("nama host acak/menyerupai DGA")
-    if has_post:
-        reasons.append("menerima request HTTP POST")
-    return reasons
+    # ---- dinamis: HTTP
+    exfil_ev = []
+    for idx, e in enumerate(har_entries):
+        req = e.get("request") or {}
+        url = req.get("url") or ""
+        host = P.host_of(url)
+        if not host or host in P.ANDROID_OS_NOISE:
+            continue
+        ref = f"flows.har#log.entries[{idx}]"
+        iocs.get("url", url).add("dynamic", ref)
+        iocs.get("ip" if P.IPV4_RE.fullmatch(host) else "domain", host).add("dynamic", ref)
+        body = ((req.get("postData") or {}).get("text") or "")
+        if req.get("method", "").upper() in ("POST", "PUT") and body:
+            exfil_ev.append((url, ref))
 
+    # ---- dinamis: hook jaringan
+    for n, h in hooks:
+        if h.get("category") not in ("network", "dns"):
+            continue
+        ref = f"hooks.log:{n}"
+        for s in _strings_in(h.get("args")):
+            for m in P.URL_RE.finditer(s):
+                url = P.clean_url(m.group())
+                host = P.host_of(url)
+                if host and host not in P.ANDROID_OS_NOISE:
+                    iocs.get("url", url).add("dynamic", ref)
+                    iocs.get("ip" if P.IPV4_RE.fullmatch(host) else "domain", host).add("dynamic", ref)
+            if P.HOSTNAME_RE.match(s) and s.lower() not in P.ANDROID_OS_NOISE and not P.is_noise_domain(s):
+                iocs.get("domain", s.lower()).add("dynamic", ref)
+            for m in P.IPV4_RE.finditer(s):
+                if _is_public_ip(m.group()):
+                    iocs.get("ip", m.group()).add("dynamic", ref)
 
-def _extract_host(url_or_host: str) -> str:
-    val = url_or_host.strip()
-    if "://" in val:
-        parsed = urlparse(val)
-        return (parsed.hostname or "").lower()
-    return val.split("/", 1)[0].split(":", 1)[0].strip("[]").lower()
+    # ---- atribusi: DNS & HAR direkam di level jaringan, jadi bisa berisi trafik OS.
+    # app          : terbukti dari proses sampel (hook Frida) atau tertanam di APK
+    # background   : sudah terlihat di baseline sebelum sampel jalan, atau domain latar OS/Google
+    # unattributed : baru muncul setelah sampel jalan, tidak ada di baseline, bukan domain OS
+    static_hosts = {(P.host_of(i.value) if i.type == "url" else i.value) or "" for i in iocs.items.values()
+                    if i.type in ("domain", "url", "ip") and "static" in i.sources} - {""}
+    hook_hosts = {(P.host_of(i.value) if i.type == "url" else i.value) or "" for i in iocs.items.values()
+                  if i.type in ("domain", "url", "ip") and any(e.startswith("hooks.log") for e in i.evidence)} - {""}
+    hook_urls = {i.value for i in iocs.items.values()
+                 if i.type == "url" and any(e.startswith("hooks.log") for e in i.evidence)}
 
+    def attribution(ioc: _Ioc, host: str) -> str:
+        # domain OS/Google juga tertanam di hampir semua APK (library Google), jadi untuk domain
+        # semacam itu hanya hook dari proses sampel atau payload tersembunyi yang dianggap bukti.
+        # URL ke host OS (mis. firebaseinstallations.googleapis.com) dinilai per URL: Play Services
+        # memakai host yang sama untuk project-nya sendiri.
+        if ioc.type == "url" and P.is_os_background(host) and ioc.value not in hook_urls:
+            return "background"
+        if host in hook_hosts or host in payload_hosts:
+            return "app"
+        if host in baseline_hosts or P.is_os_background(host):
+            return "background"
+        if host in static_hosts or any(host.endswith("." + h) for h in static_hosts if "." in h):
+            return "app"
+        return "unattributed"
 
-def _resolve_sample_start_utc(case_dir: Path) -> datetime | None:
-    for rel in ("isolation.json", "dynamic/isolation.json"):
-        iso = _load_json(case_dir / rel)
-        dt = _parse_utc(iso.get("sample_start_utc"))
-        if dt is not None:
-            return dt
-    return None
+    post_urls = {u for u, _ in exfil_ev}
+    post_hosts = {P.host_of(u) for u in post_urls} - {None, ""}
+    # APK yang membawa ratusan domain (mis. Public Suffix List, daftar mirror) bukan berarti memakai
+    # semuanya: domain yang hanya tertanam di daftar sebesar itu tidak dinaikkan karena TLD/kanalnya saja
+    bulk_static = len((static.get("network") or {}).get("domains") or []) > 300
 
+    # ---- nilai risiko domain / url / ip
+    for ioc in iocs.items.values():
+        if ioc.type not in ("domain", "url", "ip"):
+            continue
+        host = ioc.value if ioc.type != "url" else (P.host_of(ioc.value) or "")
+        channel = P.exfil_channel(host) if host else None
+        dynamic, static_ = "dynamic" in ioc.sources, "static" in ioc.sources
+        attr = attribution(ioc, host) if dynamic else None
+        ioc.attribution = attr
+        if attr == "background":
+            ioc.raise_to("low", "trafik latar OS/Google Play Services (terlihat di baseline sebelum sampel "
+                                "jalan atau domain layanan OS), tidak terbukti dari proses sampel")
+            continue
+        if attr == "app" and P.is_os_background(host) and not channel:
+            ioc.raise_to("medium", "layanan Google/Firebase standar yang dipanggil aplikasi (SDK umum, "
+                                   "bukan server milik pelaku)")
+            continue
+        only_payload = ioc.evidence and all(e.startswith("dynamic/dropped/") for e in ioc.evidence)
+        if only_payload:
+            if P.is_well_known(host):
+                ioc.raise_to("low", "domain populer di dalam payload tersembunyi")
+            else:
+                ioc.raise_to("high", "tertanam di payload tersembunyi yang didekripsi saat runtime "
+                                     "(disembunyikan dari analisis statis)")
+            continue
+        if channel and dynamic:
+            ioc.raise_to("high", f"kanal eksfiltrasi umum yang dihubungi saat runtime: {channel}")
+        elif channel:
+            ioc.raise_to("low" if bulk_static else "medium",
+                         f"kanal eksfiltrasi umum ({channel}) tertanam di APK, tidak terlihat dihubungi"
+                         + (" (bagian dari daftar domain besar di APK)" if bulk_static else ""))
+        if ioc.type == "url" and ioc.value in post_urls:
+            ioc.raise_to("high", "menerima data dari perangkat (request POST/PUT berisi body)")
+        elif ioc.type != "url" and host in post_hosts:
+            ioc.raise_to("high", "server ini menerima data dari perangkat (request POST/PUT berisi body)")
+        if dynamic:
+            # menghubungi server saja wajar (aplikasi sah juga melakukannya); tinggi hanya dengan tanda kuat
+            signs = []
+            if P.IPV4_RE.fullmatch(host):
+                signs.append("alamat IP langsung, tanpa nama domain")
+            if P.tld_of(host) in P.SUSPICIOUS_TLDS:
+                signs.append(f"TLD .{P.tld_of(host)} sering dipakai infrastruktur malware")
+            if P.looks_random(host):
+                signs.append("nama domain tampak dibuat acak")
+            how = ("tertanam di APK dan dihubungi saat runtime" if static_ else
+                   "dihubungi proses sampel saat runtime (tercatat hook Frida)" if attr == "app" else
+                   "baru muncul setelah sampel dijalankan dan tidak ada di baseline OS")
+            if signs and not P.is_well_known(host):
+                ioc.raise_to("high", how + "; " + "; ".join(signs))
+            else:
+                ioc.raise_to("medium" if not P.is_well_known(host) else "low",
+                             how + " (tidak ada tanda khas server penjahat; nilai dari konteks aplikasi)")
+        elif ioc.type == "ip":
+            ioc.raise_to("medium", "IP publik tertanam di APK")
+        elif P.is_well_known(host):
+            ioc.raise_to("low", "domain populer, hanya tertanam di APK (tidak dihubungi)")
+        elif P.tld_of(host) in P.SUSPICIOUS_TLDS and not bulk_static:
+            ioc.raise_to("medium", f"TLD .{P.tld_of(host)} sering dipakai infrastruktur malware")
+        else:
+            ioc.raise_to("low", "tertanam di APK, tidak terlihat dihubungi"
+                         + (" (bagian dari daftar domain besar di APK)" if bulk_static else ""))
 
-def _resolve_device_package(case_dir: Path) -> dict[str, Any]:
-    for rel in ("dynamic/device_package.json", "device_package.json"):
-        p = case_dir / rel
-        if p.is_file():
-            data = _load_json(p)
-            if data:
-                data["_rel_path"] = rel
-                return data
-    return {}
+    # ---- perilaku
+    behaviours = _behaviours(static, hooks, perm_index, api_index)
+
+    channels = sorted({c for i in iocs.items.values() if i.type in ("domain", "url")
+                       for c in [P.exfil_channel(P.host_of(i.value) if i.type == "url" else i.value) or ""] if c})
+    for ch in channels:
+        ev = [e for i in iocs.items.values() if i.type in ("domain", "url")
+              and P.exfil_channel(P.host_of(i.value) if i.type == "url" else i.value) == ch for e in i.evidence]
+        observed = any(not e.startswith("static") for e in ev)
+        behaviours_extra.append({"name": f"Memakai {ch} (kanal eksfiltrasi umum)",
+                                 "severity": "high" if observed else "low" if bulk_static else "medium",
+                                 "evidence": ev[:12], "basis": "", "observed": observed})
+    exfil_refs = [ref for u, ref in exfil_ev
+                  if (iocs.items.get(("url", u)) and iocs.items[("url", u)].attribution != "background")
+                  and not P.is_os_background(P.host_of(u) or "")]
+    if exfil_refs:
+        behaviours_extra.append({"name": "Mengirim data perangkat ke server", "severity": "high",
+                                 "evidence": exfil_refs[:12], "basis": "dynamic", "observed": True})
+    exfil_ev = exfil_refs
+    contacted = [i for i in iocs.items.values() if i.type == "domain" and i.attribution != "background"
+                 and any(e.startswith(("dns.log", "flows.har", "hooks.log")) for e in i.evidence)]
+    if contacted and not exfil_ev:
+        behaviours_extra.append({"name": f"Menghubungi {len(contacted)} domain saat runtime", "severity": "low",
+                                 "evidence": [e for i in contacted for e in i.evidence if not e.startswith("static")][:12],
+                                 "basis": "dynamic", "observed": True})
+    if seen_payload:
+        behaviours_extra.append({"name": f"Mendekripsi & memuat payload tersembunyi ({len(seen_payload)} DEX di-dump)",
+                                 "severity": "high", "basis": "dynamic", "observed": True,
+                                 "evidence": [f"dynamic/{d['file']}" for d in payloads][:12]})
+    for idx, hint in enumerate(static.get("packer_hints", [])):
+        behaviours_extra.append({"name": f"Proteksi/payload tersembunyi: {hint['name']}", "severity": "high",
+                                 "evidence": [f"static.json#packer_hints[{idx}]"], "basis": "static", "observed": False})
+
+    all_beh = behaviours + behaviours_extra
+    for b in all_beh:
+        if not b["basis"]:
+            b["basis"] = "+".join(sorted({"dynamic" if not e.startswith("static") else "static" for e in b["evidence"]}))
+    all_beh.sort(key=lambda b: (-RANK[b["severity"]], not b["observed"], b["name"]))
+
+    return {
+        "sample": {"sha256": sha256, "md5": md5, "package": static.get("package") or device_pkg.get("package")},
+        "iocs": iocs.export(),
+        "behaviours": all_beh,
+        "inputs": {"static": bool(static), "hooks": len(hooks), "dns": len(dns), "http": len(har_entries),
+                   "sample_start_utc": isolation.get("sample_start_utc"),
+                   "baseline_hosts": len(baseline_hosts),
+                   "background_iocs": sum(1 for i in iocs.items.values() if i.attribution == "background")},
+        "generated_at_utc": utc_now(),
+    }
 
 
 def run(case_dir: Path) -> Path:
-    """Bangun `case_dir/iocs.json` dari korelasi data statis dan dinamis."""
+    """Gabungkan temuan statis + dinamis menjadi `case_dir/iocs.json`."""
     case_dir = Path(case_dir)
-    case_dir.mkdir(parents=True, exist_ok=True)
-
-    static_data = _load_json(case_dir / "static.json")
-    dev_pkg = _resolve_device_package(case_dir)
-    sample_start_dt = _resolve_sample_start_utc(case_dir)
-
-    hooks_rows = _load_jsonl(case_dir / "hooks.log")
-    if not hooks_rows:
-        hooks_rows = _load_jsonl(case_dir / "dynamic" / "hooks.log")
-
-    dns_rows = _load_jsonl(case_dir / "dns.log")
-    if not dns_rows:
-        dns_rows = _load_jsonl(case_dir / "dynamic" / "dns.log")
-
-    har_data = _load_json(case_dir / "flows.har")
-    if not har_data:
-        har_data = _load_json(case_dir / "dynamic" / "flows.har")
-
-    sample_meta = static_data.get("sample") if isinstance(static_data.get("sample"), dict) else {}
-    sha256_hex = str(sample_meta.get("sha256") or case_dir.name)
-    md5_hex = str(sample_meta.get("md5") or "")
-    package = str(sample_meta.get("package") or static_data.get("package") or "").strip()
-
-    # Fallback BadPack: gunakan dynamic/device_package.json jika package/permission statis kosong
-    dev_pkg_rel = str(dev_pkg.get("_rel_path") or "dynamic/device_package.json")
-    if not package and dev_pkg.get("package"):
-        package = str(dev_pkg["package"]).strip()
-
-    static_perms = [
-        v for v in (_extract_str_item(p, ("name", "permission", "value")) for p in (static_data.get("permissions") or []))
-        if v
-    ]
-    use_dev_pkg_perms = len(static_perms) == 0 and bool(
-        dev_pkg.get("requested_permissions") or dev_pkg.get("granted_permissions")
-    )
-
-    net_block = static_data.get("network") if isinstance(static_data.get("network"), dict) else {}
-    static_urls = [
-        v for v in (_extract_str_item(u, ("url", "value")) for u in (net_block.get("urls") or static_data.get("urls") or []))
-        if v
-    ]
-    static_domains = [
-        v.lower() for v in (_extract_str_item(d, ("domain", "host", "value")) for d in (net_block.get("domains") or static_data.get("domains") or []))
-        if v
-    ]
-    static_ips = [
-        v for v in (_extract_str_item(ip, ("ip", "address", "value")) for ip in (net_block.get("ips") or static_data.get("ips") or []))
-        if v
-    ]
-    static_secrets = static_data.get("secrets") if isinstance(static_data.get("secrets"), list) else []
-
-    is_bulk_domain_app = len(static_domains) > _BULK_DOMAIN_THRESHOLD or len(static_urls) > _BULK_DOMAIN_THRESHOLD
-
-    # Kumpulkan sinyal dari hooks.log (bukti langsung dari proses sampel)
-    hook_hosts: dict[str, list[str]] = {}
-    hook_urls: dict[str, list[str]] = {}
-    hook_apis: list[tuple[str, str]] = []
-    for idx, row in enumerate(hooks_rows, start=1):
-        ev_ref = f"hooks.log#line:{idx}"
-        api_name = str(row.get("hook") or row.get("api") or row.get("method") or "").strip()
-        raw_target = str(
-            row.get("url") or row.get("host") or row.get("ip") or row.get("target") or row.get("detail") or ""
-        ).strip()
-        if api_name:
-            hook_apis.append((api_name, ev_ref))
-        if raw_target:
-            if "://" in raw_target:
-                hook_urls.setdefault(raw_target, []).append(ev_ref)
-            h = _extract_host(raw_target)
-            if h:
-                hook_hosts.setdefault(h, []).append(ev_ref)
-
-    # Kumpulkan sinyal dari dns.log
-    dns_hosts: dict[str, dict[str, Any]] = {}
-    dns_ips: dict[str, dict[str, Any]] = {}
-    for idx, row in enumerate(dns_rows, start=1):
-        ev_ref = f"dns.log#line:{idx}"
-        ev_dt = _parse_utc(row.get("ts_utc") or row.get("timestamp") or row.get("ts"))
-        before_start = bool(sample_start_dt and ev_dt and ev_dt < sample_start_dt)
-        qname = str(row.get("qname") or row.get("domain") or row.get("query") or "").strip().lower().rstrip(".")
-        if qname:
-            entry = dns_hosts.setdefault(qname, {"evidence": [], "before_start": True})
-            entry["evidence"].append(ev_ref)
-            if not before_start:
-                entry["before_start"] = False
-        answers = row.get("answers") or row.get("ips") or []
-        if isinstance(answers, str):
-            answers = [answers]
-        for ans in answers:
-            ip_s = str(ans).strip()
-            if _is_ip_literal(ip_s) and not _is_internal_or_loopback_ip(ip_s):
-                ip_entry = dns_ips.setdefault(ip_s, {"evidence": [], "before_start": True, "qname": qname})
-                ip_entry["evidence"].append(ev_ref)
-                if not before_start:
-                    ip_entry["before_start"] = False
-
-    # Kumpulkan sinyal dari flows.har
-    har_urls: dict[str, dict[str, Any]] = {}
-    har_hosts: dict[str, dict[str, Any]] = {}
-    har_ips: dict[str, dict[str, Any]] = {}
-    entries = ((har_data.get("log") or {}).get("entries") or []) if isinstance(har_data.get("log"), dict) else []
-    for idx, entry in enumerate(entries):
-        if not isinstance(entry, dict):
-            continue
-        ev_ref = f"flows.har#entries[{idx}]"
-        ev_dt = _parse_utc(entry.get("startedDateTime"))
-        before_start = bool(sample_start_dt and ev_dt and ev_dt < sample_start_dt)
-        req = entry.get("request") if isinstance(entry.get("request"), dict) else {}
-        method = str(req.get("method") or "GET").upper()
-        url = str(req.get("url") or "").strip()
-        is_post = method in ("POST", "PUT")
-
-        if url:
-            u_info = har_urls.setdefault(url, {"evidence": [], "before_start": True, "has_post": False})
-            u_info["evidence"].append(ev_ref)
-            if not before_start:
-                u_info["before_start"] = False
-            if is_post:
-                u_info["has_post"] = True
-
-            h = _extract_host(url)
-            if h:
-                h_info = har_hosts.setdefault(h, {"evidence": [], "before_start": True, "has_post": False})
-                h_info["evidence"].append(ev_ref)
-                if not before_start:
-                    h_info["before_start"] = False
-                if is_post:
-                    h_info["has_post"] = True
-
-        srv_ip = str(entry.get("serverIPAddress") or "").strip()
-        if srv_ip and _is_ip_literal(srv_ip) and not _is_internal_or_loopback_ip(srv_ip):
-            ip_info = har_ips.setdefault(srv_ip, {"evidence": [], "before_start": True, "has_post": False})
-            ip_info["evidence"].append(ev_ref)
-            if not before_start:
-                ip_info["before_start"] = False
-            if is_post:
-                ip_info["has_post"] = True
-
-    iocs: list[dict[str, Any]] = []
-    seen_ioc_keys: set[tuple[str, str]] = set()
-
-    def _add_ioc(
-        itype: str,
-        value: str,
-        source: list[str],
-        severity: str,
-        evidence: list[str],
-        reason: str,
-        attribution: str,
-    ) -> None:
-        key = (itype, value)
-        if key in seen_ioc_keys or not value:
-            return
-        seen_ioc_keys.add(key)
-        iocs.append({
-            "type": itype,
-            "value": value,
-            "source": source,
-            "severity": severity,
-            "evidence": evidence[:6],
-            "reason": reason,
-            "attribution": attribution,
-        })
-
-    # 1. Permissions (dari static.json atau fallback dynamic/device_package.json)
-    if use_dev_pkg_perms:
-        req_perms = [str(p) for p in (dev_pkg.get("requested_permissions") or []) if p]
-        grant_perms = [str(p) for p in (dev_pkg.get("granted_permissions") or []) if p]
-        combined_perms: list[tuple[str, str]] = []
-        seen_p: set[str] = set()
-        for idx, p in enumerate(req_perms):
-            if p not in seen_p:
-                seen_p.add(p)
-                combined_perms.append((p, f"{dev_pkg_rel}#requested_permissions[{idx}]"))
-        for idx, p in enumerate(grant_perms):
-            if p not in seen_p:
-                seen_p.add(p)
-                combined_perms.append((p, f"{dev_pkg_rel}#granted_permissions[{idx}]"))
-
-        for perm, ev in combined_perms:
-            if perm in _PERMISSION_DESCRIPTIONS:
-                _add_ioc(
-                    itype="permission",
-                    value=perm,
-                    source=["dynamic"],
-                    severity="medium",
-                    evidence=[ev],
-                    reason=f"{_PERMISSION_DESCRIPTIONS[perm]} (terbaca via parser Android karena manifest dirusak)",
-                    attribution="app",
-                )
-    else:
-        for idx, perm in enumerate(static_perms):
-            if perm in _PERMISSION_DESCRIPTIONS:
-                _add_ioc(
-                    itype="permission",
-                    value=perm,
-                    source=["static"],
-                    severity="medium",
-                    evidence=[f"static.json#permissions[{idx}]"],
-                    reason=_PERMISSION_DESCRIPTIONS[perm],
-                    attribution="app",
-                )
-
-    # 2. Hardcoded secrets
-    for idx, sec in enumerate(static_secrets):
-        if not isinstance(sec, dict):
-            continue
-        sval = str(sec.get("value") or "").strip()
-        stype = str(sec.get("type") or "secret")
-        if sval:
-            _add_ioc(
-                itype="secret",
-                value=sval,
-                source=["static"],
-                severity="high",
-                evidence=[f"static.json#secrets[{idx}]"],
-                reason=f"Kredensial/kunci tertanam di dalam APK ({stype})",
-                attribution="app",
-            )
-
-    # 3. IP Addresses (gabungan statis + dinamis)
-    static_ip_map = {ip: f"static.json#network.ips[{i}]" for i, ip in enumerate(static_ips)}
-    all_ips = sorted(set(static_ip_map) | set(dns_ips) | set(har_ips) | {h for h in hook_hosts if _is_ip_literal(h)})
-    for ip_val in all_ips:
-        if _is_internal_or_loopback_ip(ip_val):
-            continue
-        sources: list[str] = []
-        ev_list: list[str] = []
-        if ip_val in static_ip_map:
-            sources.append("static")
-            ev_list.append(static_ip_map[ip_val])
-        in_dynamic = False
-        before_start = True
-        has_post = False
-        if ip_val in hook_hosts:
-            in_dynamic = True
-            before_start = False
-            ev_list.extend(hook_hosts[ip_val])
-        if ip_val in dns_ips:
-            in_dynamic = True
-            if not dns_ips[ip_val]["before_start"]:
-                before_start = False
-            ev_list.extend(dns_ips[ip_val]["evidence"])
-        if ip_val in har_ips:
-            in_dynamic = True
-            if not har_ips[ip_val]["before_start"]:
-                before_start = False
-            if har_ips[ip_val]["has_post"]:
-                has_post = True
-            ev_list.extend(har_ips[ip_val]["evidence"])
-        if in_dynamic:
-            sources.append("dynamic")
-
-        if ip_val in hook_hosts or "static" in sources:
-            attr = "app"
-        elif before_start:
-            attr = "background"
-        else:
-            attr = "unattributed"
-
-        if in_dynamic:
-            sev = "high"
-            extra = " dan menerima HTTP POST" if has_post else ""
-            rsn = f"Alamat IP literal dihubungi saat runtime{extra}"
-        else:
-            sev = "low" if is_bulk_domain_app else "medium"
-            rsn = "Alamat IP literal ditemukan pada string statis APK"
-
-        _add_ioc("ip", ip_val, sources, sev, ev_list, rsn, attr)
-
-    # 4. Domains (gabungan statis + dinamis)
-    static_dom_map = {d: f"static.json#network.domains[{i}]" for i, d in enumerate(static_domains)}
-    all_domains = sorted(
-        set(static_dom_map)
-        | set(dns_hosts)
-        | set(har_hosts)
-        | {h for h in hook_hosts if not _is_ip_literal(h) and "." in h}
-    )
-    for dom in all_domains:
-        if _is_ip_literal(dom):
-            continue
-        sources = []
-        ev_list = []
-        if dom in static_dom_map:
-            sources.append("static")
-            ev_list.append(static_dom_map[dom])
-
-        in_dynamic = False
-        before_start = True
-        has_post = False
-        if dom in hook_hosts:
-            in_dynamic = True
-            before_start = False
-            ev_list.extend(hook_hosts[dom])
-        if dom in dns_hosts:
-            in_dynamic = True
-            if not dns_hosts[dom]["before_start"]:
-                before_start = False
-            ev_list.extend(dns_hosts[dom]["evidence"])
-        if dom in har_hosts:
-            in_dynamic = True
-            if not har_hosts[dom]["before_start"]:
-                before_start = False
-            if har_hosts[dom]["has_post"]:
-                has_post = True
-            ev_list.extend(har_hosts[dom]["evidence"])
-        if in_dynamic:
-            sources.append("dynamic")
-
-        benign = _is_benign_service_domain(dom)
-        os_bg = _is_os_background_host(dom)
-
-        if dom in hook_hosts:
-            attr = "app"
-        elif in_dynamic and before_start:
-            attr = "background"
-        elif os_bg and "static" not in sources:
-            attr = "background"
-        elif "static" in sources and not os_bg:
-            attr = "app"
-        else:
-            attr = "unattributed"
-
-        c2_reasons = _suspicious_c2_reasons(dom, has_post=has_post)
-        if benign:
-            sev = "low"
-            rsn = "Domain layanan umum / SDK pihak ketiga"
-        elif in_dynamic and c2_reasons:
-            sev = "high"
-            rsn = f"Domain mencurigakan dihubungi saat runtime ({', '.join(c2_reasons)})"
-        elif in_dynamic:
-            sev = "medium"
-            rsn = "Domain eksternal dihubungi saat analisis dinamis"
-        else:
-            if is_bulk_domain_app:
-                sev = "low"
-                rsn = "Domain data/konfigurasi statis (aplikasi memuat >300 domain)"
-            elif c2_reasons:
-                sev = "medium"
-                rsn = f"Domain statis dengan ciri mencurigakan ({', '.join(c2_reasons)})"
-            else:
-                sev = "low" if len(static_domains) > 50 else "medium"
-                rsn = "Domain ditemukan dalam string statis APK"
-
-        _add_ioc("domain", dom, sources, sev, ev_list, rsn, attr)
-
-    # 5. URLs (gabungan statis + dinamis)
-    static_url_map = {u: f"static.json#network.urls[{i}]" for i, u in enumerate(static_urls)}
-    all_urls = sorted(set(static_url_map) | set(har_urls) | set(hook_urls))
-    for url_val in all_urls:
-        host = _extract_host(url_val)
-        sources = []
-        ev_list = []
-        if url_val in static_url_map:
-            sources.append("static")
-            ev_list.append(static_url_map[url_val])
-
-        in_dynamic = False
-        before_start = True
-        has_post = False
-        if url_val in hook_urls:
-            in_dynamic = True
-            before_start = False
-            ev_list.extend(hook_urls[url_val])
-        if url_val in har_urls:
-            in_dynamic = True
-            if not har_urls[url_val]["before_start"]:
-                before_start = False
-            if har_urls[url_val]["has_post"]:
-                has_post = True
-            ev_list.extend(har_urls[url_val]["evidence"])
-        if in_dynamic:
-            sources.append("dynamic")
-
-        benign = _is_benign_service_domain(host)
-        os_bg = _is_os_background_host(host)
-
-        if url_val in hook_urls:
-            attr = "app"
-        elif in_dynamic and before_start:
-            attr = "background"
-        elif os_bg and "static" not in sources:
-            attr = "background"
-        elif "static" in sources and not os_bg:
-            attr = "app"
-        else:
-            attr = "unattributed"
-
-        c2_reasons = _suspicious_c2_reasons(host, has_post=has_post)
-        if benign:
-            sev = "low"
-            rsn = "URL layanan umum / analitik / CDN"
-        elif in_dynamic and (has_post or c2_reasons):
-            sev = "high"
-            rsn = f"URL mencurigakan dihubungi saat runtime ({', '.join(c2_reasons)})"
-        elif in_dynamic:
-            sev = "medium"
-            rsn = "URL dihubungi saat analisis dinamis"
-        else:
-            if is_bulk_domain_app:
-                sev = "low"
-                rsn = "URL konfigurasi/mirror statis (aplikasi memuat >300 endpoint)"
-            elif c2_reasons:
-                sev = "medium"
-                rsn = f"URL statis dengan host mencurigakan ({', '.join(c2_reasons)})"
-            else:
-                sev = "low"
-                rsn = "URL tertanam dalam string statis APK"
-
-        _add_ioc("url", url_val, sources, sev, ev_list, rsn, attr)
-
-    # 6. Sample SHA-256 hash
-    _add_ioc(
-        itype="hash",
-        value=sha256_hex,
-        source=["static"],
-        severity="low",
-        evidence=["custody.jsonl#hash_input"],
-        reason="SHA-256 sampel APK yang dianalisis",
-        attribution="app",
-    )
-
-    # 7. Behaviours (hanya dari bukti runtime nyata di hooks.log, bukan permission statis)
-    behaviours: list[dict[str, Any]] = []
-    seen_beh: set[str] = set()
-    for api_name, ev_ref in hook_apis:
-        low_api = api_name.lower()
-        cat = ""
-        desc = ""
-        sev = "medium"
-        if "dexclassloader" in low_api or "pathclassloader" in low_api or "loadclass" in low_api:
-            cat = "dynamic_code_loading"
-            desc = f"Memuat kode/DEX tambahan secara dinamis saat runtime ({api_name})"
-            sev = "high"
-        elif "sms" in low_api:
-            cat = "sms_access"
-            desc = f"Mengakses atau mengirim SMS melalui API runtime ({api_name})"
-            sev = "high"
-        elif "cipher" in low_api or "secretkey" in low_api:
-            cat = "crypto_operation"
-            desc = f"Melakukan operasi kriptografi saat runtime ({api_name})"
-            sev = "medium"
-        elif "runtime.exec" in low_api or "processbuilder" in low_api:
-            cat = "command_execution"
-            desc = f"Menjalankan perintah sistem/shell saat runtime ({api_name})"
-            sev = "high"
-        if cat and cat not in seen_beh:
-            seen_beh.add(cat)
-            behaviours.append({
-                "category": cat,
-                "description": desc,
-                "severity": sev,
-                "source": ["dynamic"],
-                "evidence": [ev_ref],
-                "attribution": "app",
-            })
-
-    iocs_doc: dict[str, Any] = {
-        "sample": {
-            "sha256": sha256_hex,
-            "md5": md5_hex,
-            "package": package,
-        },
-        "iocs": iocs,
-        "behaviours": behaviours,
-        "generated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-    }
-
-    out_path = case_dir / "iocs.json"
-    out_path.write_text(json.dumps(iocs_doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-
-    log_custody(
-        case_dir,
-        actor="indicator_builder",
-        action="build_iocs",
-        target="iocs.json",
-        note=f"selesai menyusun {len(iocs)} IOC dan {len(behaviours)} perilaku",
-    )
-    return out_path
+    result = build(case_dir)
+    out = case_dir / "iocs.json"
+    out.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
+    high = sum(1 for x in result["iocs"] + result["behaviours"] if x["severity"] == "high")
+    inp = result["inputs"]
+    log_custody(case_dir, ACTOR, "build_iocs", target="iocs.json",
+                note=f"{len(result['iocs'])} IOC, {len(result['behaviours'])} perilaku, {high} risiko tinggi "
+                     f"(input: static={inp['static']}, hooks={inp['hooks']}, dns={inp['dns']}, http={inp['http']})")
+    return out
