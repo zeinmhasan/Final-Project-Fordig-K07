@@ -4,7 +4,16 @@ Final Project Digital Forensics (ET234712), Project 6.
 
 Tool untuk mencari tahu apa yang dilakukan APK Android mencurigakan **tanpa membiarkan aplikasi itu menghubungi server aslinya**: analisis statis, eksekusi di emulator terisolasi dengan fake server, lalu IOC, YARA rule, dan laporan dengan timeline UTC.
 
+Link web : https://fp-k07-sandbox.eastasia.cloudapp.azure.com
+
 📋 **Pembagian tugas, kontrak data, dan log kerja: [PEMBAGIAN_TUGAS.md](PEMBAGIAN_TUGAS.md)**. Baca ini dulu.
+
+| Nama | NRP |
+|---|---|
+| Zein Muhammad Hasan | 5027241035 |
+| Wira Samudra Siregar | 5027231041 |
+| Muhammad Hildan Adiwena	5027231077 | 5027231077 |
+
 
 ## Alur
 
