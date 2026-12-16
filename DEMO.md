@@ -27,6 +27,52 @@ bash lab/scripts/demo.sh web          # lalu buka http://localhost:8765 di brows
   `demo.sh run` dari terminal bersamaan dengan analisis dari web.
 - Analisis ulang file yang sama tidak menghapus hasil lama: folder kasus lama dipindah ke `~/fp-lab/cases-archive`.
 
+## Demo lewat web publik (Azure VM)
+
+Cara utama untuk demo di kelas: dosen dan penonton membuka web dari komputer masing-masing, tanpa login.
+
+- Alamat: https://fp-k07-sandbox.eastasia.cloudapp.azure.com
+- VM: `fp-sandbox` (Standard_D4s_v5, East Asia), resource group `rg-fp-sandbox`
+- Web (`fp-web.service`, waitress di 127.0.0.1:8765) dan Caddy (HTTPS) menyala otomatis saat boot.
+  Auto-shutdown pukul 23.00 WIB.
+- Lima kasus cadangan (Cerberus, BankBot, IRATA, SmsSpy, Binary Eye) sudah ada di halaman Riwayat.
+
+### Sebelum demo (±15 menit)
+
+- [ ] Portal Azure → VM `fp-sandbox` → **Start**. Tunggu ±1 menit.
+- [ ] Buka alamat web di atas: beranda tampil dan spesimen 3D berputar.
+- [ ] Opsional, lewat SSH (port 22 hanya terbuka untuk IP sendiri, ubah aturan NSG kalau IP berganti):
+      `cd ~/apk-triage-sandbox && bash lab/scripts/demo.sh check` → semua baris **OK**.
+- [ ] Buka halaman Riwayat: kelima kasus cadangan ada.
+
+### Alur demo (±10 menit)
+
+| Menit | Di layar | Yang dijelaskan |
+|---|---|---|
+| 0–1 | **Beranda**: judul di kiri, spesimen 3D di kanan | Lima tahap: Protect → Collect → Extract → Detect → Report. Bentuk spesimen ditentukan oleh SHA-256 sampel, jadi tiap sampel punya bentuk sendiri |
+| 1–4 | Tab *Sampel contoh* → Cerberus → *Pengaturan lanjutan* → centang *analisis ulang* → **Analisis sampel ini** | Halaman progres: 5 tahap menyala bergantian. Paket merah meluncur ke "Server palsu" tiap ada DNS/HTTP, lalu tertahan di dinding karantina. Feed aksi live, mis. "Membuka koneksi ke 217.8.117.30:80". Sambil menunggu: 7 uji isolasi jalan **sebelum** sampel dijalankan |
+| 4–6 | **Halaman hasil**: "Berbahaya" + label `SPC-A52D2105` | Perilaku dalam bahasa awam, peta tujuan (koneksi C2 tertahan di dinding berarsir), grafik urutan kejadian |
+| 6–7 | "Kenapa hasil ini bisa dipercaya" | Hash awal = akhir, custody chain utuh, isolasi 7/7 lulus |
+| 7–8 | *Laporan teknis lengkap* lalu *PDF* | IOC dan atribusi (`app`), payload yang di-dump, YARA, lampiran bukti yang bisa diklik. Laporan di layar bertema gelap; PDF memakai versi kertas terang |
+| 8–10 | Riwayat → Binary Eye, BankBot, SmsSpy | Pembanding aplikasi bersih (0 temuan tinggi), manifest dirusak (anti-analisis), batas alat dilaporkan jujur (SmsSpy tanpa `classes.dex`, token Telegram tetap ditemukan) |
+
+Analisis live Cerberus di VM terukur ±155 detik (BankBot ±250 detik). Kalau macet lebih dari 4 menit,
+buka hasil Cerberus dari Riwayat: datanya sama, dari cadangan.
+
+### Kalau ada yang gagal
+
+| Gejala | Tindakan |
+|---|---|
+| Web tidak terbuka setelah Start | Tunggu 1–2 menit lagi. Lewat SSH: `systemctl status fp-web caddy`, lalu `sudo systemctl restart fp-web caddy` |
+| "Sedang menganalisis" tidak bergerak | Hanya satu analisis berjalan pada satu waktu; yang lain masuk antrean. Buka hasil dari Riwayat |
+| Analisis live gagal (`extract error`) | Tunjukkan pesan error-nya (alat melaporkan gagal dengan jujur), lalu buka cadangan dari Riwayat |
+| Internet kelas bermasalah | Pakai `report.pdf` cadangan yang sudah disalin ke laptop |
+
+### Setelah demo
+
+- [ ] Portal Azure → VM `fp-sandbox` → **Stop** (status harus *Stopped (deallocated)* supaya tidak ditagih).
+- [ ] Setelah proyek selesai: hapus resource group `rg-fp-sandbox` (VM, disk, IP publik ikut terhapus).
+
 ## H-1 (sehari sebelum)
 
 - [ ] `git pull`, lalu `~/fp-lab/venv/bin/python -m pytest -q`: semua tes lulus
